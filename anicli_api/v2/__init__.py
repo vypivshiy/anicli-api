@@ -13,7 +13,16 @@ from anicli_api.v2.exceptions import (
     PlayerError,
     ProtectionBlockError,
     SourceError,
+    SourceNotFoundError,
     UnsupportedFeatureError,
+)
+from anicli_api.v2.meta import (
+    SOURCES,
+    SourceMetadata,
+    get_source,
+    get_source_metadata,
+    list_sources,
+    sources,
 )
 from anicli_api.v2.models import (
     Anime,
@@ -55,6 +64,7 @@ __all__ = [
     # Exceptions
     "AnicliError",
     "SourceError",
+    "SourceNotFoundError",
     "PlayerError",
     "ContentNotFoundError",
     "GeoblockedError",
@@ -98,4 +108,11 @@ __all__ = [
     "SyncAnimeGo",
     "AnimeVost",
     "SyncAnimeVost",
+    # Metadata & Discovery
+    "SourceMetadata",
+    "SOURCES",
+    "sources",
+    "get_source",
+    "get_source_metadata",
+    "list_sources",
 ]

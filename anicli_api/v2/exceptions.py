@@ -33,6 +33,19 @@ class SourceError(AnicliError):
         self.source = source
 
 
+class SourceNotFoundError(SourceError, KeyError):
+    """Raised when a requested source is not found in the source catalog."""
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        source: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(message, source=source, **kwargs)
+
+
 class PlayerError(AnicliError):
     """Raised when an error occurs while extracting media from a player."""
 
@@ -142,6 +155,7 @@ class UnsupportedFeatureError(AnicliError):
 __all__ = [
     "AnicliError",
     "SourceError",
+    "SourceNotFoundError",
     "PlayerError",
     "ContentNotFoundError",
     "GeoblockedError",
