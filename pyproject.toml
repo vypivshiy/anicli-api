@@ -32,7 +32,8 @@ dependencies = [
     "attrs>=25.3.0",
     "cssselect>=1.2.0",
     "httpx[brotli,http2,socks]>=0.28.1",
-    "lxml>=5.3.1",
+    "lxml>=6.0.2",
+    "transfunctions>=0.0.14",
     "typing-extensions>=4.12.2 ; python_full_version < '3.11'",
 ]
 
@@ -100,4 +101,3 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "e2e: real-network e2e tests, opt-in (see tests/e2e/README.md)",
 ]
-

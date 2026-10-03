@@ -23,9 +23,9 @@ json Moderated { id int; label str; }
 
 json Rating {
     average str
-    average_formatted str "averageFormated"
+    average_formatted str from="averageFormated"
     votes int
-    votes_formatted str "votesFormated"
+    votes_formatted str from="votesFormated"
     user int
 }
 
@@ -33,7 +33,7 @@ json Rating {
 json Views {
     total int
     short str
-    formatted str "formated"
+    formatted str
 }
 
 
@@ -52,9 +52,9 @@ json Tag {
 }
 
 json Subscription {
-    is_subscribed bool "is_subscribed"
-    source_type str "source_type"
-    source_id int "source_id"
+    is_subscribed bool
+    source_type str
+    source_id int
     relation str?
 }
 
@@ -68,7 +68,7 @@ json EpisodeStatus { id str; label str; abbr str? }
 
 json Stat {
     value float
-    formatted str "formated"
+    formatted str
     short str
     label str
     tag str
@@ -88,10 +88,10 @@ json Pagination {
 }
 
 json PaginationMeta {
-    current_page int "current_page"
-    from_val int "from"
+    current_page int
+    from_val int from="from"
     path str
-    per_page int "per_page"
+    per_page int
     to int
     seed str
 }
@@ -109,31 +109,31 @@ json ApiError {
 json Team {
     id int
     slug str
-    slug_url str "slug_url"
+    slug_url str
     model str
     name str
     cover Cover
-    donate_enabled str? "donate_enabled"
+    donate_enabled str?
 }
 
 json TeamWithStats {
     id int
     slug str
-    slug_url str "slug_url"
+    slug_url str
     model str
     name str
     cover Cover
-    donate_enabled str? "donate_enabled"
+    donate_enabled str?
     stats (array)Stat
 }
 
 json Publisher {
     id int
     slug str
-    slug_url str "slug_url"
+    slug_url str
     model str
     name str
-    rus_name str? "rus_name"
+    rus_name str?
     cover Cover
     subscription Subscription
 }
@@ -141,28 +141,28 @@ json Publisher {
 json Author {
     id int
     slug str
-    slug_url str "slug_url"
+    slug_url str
     model str
     name str
-    rus_name str? "rus_name"
-    alt_name str? "alt_name"
+    rus_name str?
+    alt_name str?
     cover Cover
     subscription Subscription
     confirmed str?
-    user_id int "user_id"
+    user_id int
 }
 
 json User {
     id int
     username str
     avatar Avatar
-    last_online_at str? "last_online_at"
+    last_online_at str?
     premium Premium
 }
 
 json MetadataCountCharacters {
-    main int "Main"
-    supporting int "Supporting"
+    main int from="Main"
+    supporting int from="Supporting"
 }
 
 json MetadataCountReviews {
@@ -187,8 +187,8 @@ json MetadataCommentsDisabled {
 }
 
 json Metadata {
-    close_comments int "close_comments"
-    comments_disabled MetadataCommentsDisabled "comments_disabled"
+    close_comments int
+    comments_disabled MetadataCommentsDisabled
     count MetadataCount
 }
 
@@ -199,11 +199,11 @@ json Video {
 
 json Player {
     id int
-    episode_id int "episode_id"
+    episode_id int
     player str
-    translation_type TranslationType "translation_type"
+    translation_type TranslationType
     team TeamWithStats
-    created_at str "created_at"
+    created_at str
     views int
     src str
     // included if player == "animelib" else excluded field
@@ -216,46 +216,46 @@ json Player {
 json AnimeListItem {
     id int
     name str
-    rus_name str "rus_name"
-    eng_name str "eng_name"
+    rus_name str
+    eng_name str
     model str
     slug str
-    slug_url str "slug_url"
+    slug_url str
     cover Cover
-    age_restriction AgeRestriction "ageRestriction"
+    age_restriction AgeRestriction from="ageRestriction"
     site int
-    anime_type AnimeType "type"
-    release_date str "releaseDate"
+    anime_type AnimeType from="type"
+    release_date str from="releaseDate"
     rating Rating
-    content_marking (array)str "content_marking"
+    content_marking (array)str
     status AnimeStatus
-    release_date_string str "releaseDateString"
-    shiki_rate float? "shiki_rate"
+    release_date_string str from="releaseDateString"
+    shiki_rate float?
 }
 
 json AnimeDetail {
     id int
     name str
-    rus_name str "rus_name"
-    eng_name str "eng_name"
+    rus_name str
+    eng_name str
     model str
     slug str
-    slug_url str "slug_url"
+    slug_url str
     cover Cover
-    age_restriction AgeRestriction "ageRestriction"
+    age_restriction AgeRestriction from="ageRestriction"
     site int
-    anime_type AnimeType "type"
-    release_date str "releaseDate"
+    anime_type AnimeType from="type"
+    release_date str from="releaseDate"
     rating Rating
-    content_marking (array)str "content_marking"
+    content_marking (array)str
     status AnimeStatus
-    release_date_string str "releaseDateString"
-    other_names (array)str "otherNames"
+    release_date_string str
+    other_names (array)str from="otherNames"
     background Background
     summary str
-    close_view int "close_view"
+    close_view int
     views Views
-    is_licensed bool "is_licensed"
+    is_licensed bool
     moderated Moderated
     teams (array)Team
     genres (array)Genre
@@ -266,10 +266,10 @@ json AnimeDetail {
     user User
     metadata Metadata
     time Time
-    items_count ItemsCount "items_count"
-    episodes_schedule (array)str "episodes_schedule"
-    shikimori_href str "shikimori_href"
-    shiki_rate float "shiki_rate"
+    items_count ItemsCount
+    episodes_schedule (array)str
+    shikimori_href str
+    shiki_rate float
 }
 
 json EpisodeListItem {
@@ -277,12 +277,12 @@ json EpisodeListItem {
     model str
     name str
     number str
-    number_secondary str "number_secondary"
+    number_secondary str
     season str
     status EpisodeStatus
-    anime_id int "anime_id"
-    created_at str "created_at"
-    item_number int "item_number"
+    anime_id int
+    created_at str
+    item_number int
     type str
 }
 
@@ -291,12 +291,12 @@ json EpisodeDetail {
     model str
     name str
     number str
-    number_secondary str "number_secondary"
+    number_secondary str
     season str
     status EpisodeStatus
-    anime_id int "anime_id"
-    created_at str "created_at"
-    item_number int "item_number"
+    anime_id int
+    created_at str
+    item_number int
     type str
     players (array)Player
 }
