@@ -15,7 +15,17 @@ from anicli_api.v2.exceptions import (
     SourceError,
     UnsupportedFeatureError,
 )
-from anicli_api.v2.models import Media, MediaFormat, MediaStream, asdict
+from anicli_api.v2.models import (
+    Anime,
+    Episode,
+    Media,
+    MediaFormat,
+    MediaStream,
+    OngoingResult,
+    SearchResult,
+    Source,
+    asdict,
+)
 from anicli_api.v2.player import (
     BasePlayerExtractor,
     Kodik,
@@ -28,6 +38,7 @@ from anicli_api.v2.player import (
     resolve,
     unregister,
 )
+from anicli_api.v2.source import AnimeGo, SyncAnimeGo
 from anicli_api.v2.typing import (
     AnimeExtra,
     MediaExtra,
@@ -51,6 +62,11 @@ __all__ = [
     "MediaStream",
     "MediaFormat",
     "asdict",
+    "SearchResult",
+    "OngoingResult",
+    "Anime",
+    "Episode",
+    "Source",
     # Typing
     "MediaStreamExtra",
     "MediaExtra",
@@ -72,4 +88,7 @@ __all__ = [
     "extract",
     "async_extract",
     "a_extract",
+    # Sources
+    "AnimeGo",
+    "SyncAnimeGo",
 ]
