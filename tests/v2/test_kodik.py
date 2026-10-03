@@ -75,6 +75,21 @@ def test_kodik_url_rules():
     )
 
 
+def test_hybrid_method_abstract_class_behavior():
+    with pytest.raises(TypeError) as exc_info:
+        BasePlayerExtractor.extract("https://kodikplayer.com/seria/1/a/720p")
+    assert "abstract class" in str(exc_info.value)
+    assert "BasePlayerExtractor" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_hybrid_method_abstract_class_async_behavior():
+    with pytest.raises(TypeError) as exc_info:
+        await BasePlayerExtractor.async_extract("https://kodikplayer.com/seria/1/a/720p")
+    assert "abstract class" in str(exc_info.value)
+    assert "BasePlayerExtractor" in str(exc_info.value)
+
+
 def test_player_registry():
     # Verify Kodik in default registry
     resolved = default_registry.resolve("https://kodikplayer.com/seria/123/abc/720p")

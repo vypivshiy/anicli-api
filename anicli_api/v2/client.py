@@ -90,6 +90,32 @@ def raise_for_status(response: Response) -> None:
         )
 
 
+def _merge_session_request_kwargs(
+    session_headers: dict[str, str],
+    kwargs: dict[str, Any],
+    owns_client: bool,
+) -> dict[str, Any]:
+    merged = kwargs.copy()
+    headers = dict(session_headers)
+    call_headers = merged.pop("headers", None)
+    if call_headers:
+        headers.update(call_headers)
+
+    # Convert per-request cookies to Cookie header to avoid httpx deprecation warnings
+    cookies_val = merged.pop("cookies", None)
+    if cookies_val:
+        if isinstance(cookies_val, dict):
+            cookie_str = "; ".join(f"{k}={v}" for k, v in cookies_val.items())
+        else:
+            cookie_str = str(cookies_val)
+        existing_cookie = headers.get("cookie") or headers.get("Cookie")
+        headers["cookie"] = f"{existing_cookie}; {cookie_str}" if existing_cookie else cookie_str
+
+    if headers:
+        merged["headers"] = headers
+    return merged
+
+
 class ClientSession:
     """Synchronous HTTP client session with retry, Anubis bypass, proxy support,
 
@@ -137,25 +163,7 @@ class ClientSession:
         return self._client.is_closed
 
     def _prepare_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        merged = kwargs.copy()
-        headers = dict(self._session_headers)
-        call_headers = merged.pop("headers", None)
-        if call_headers:
-            headers.update(call_headers)
-
-        # Convert per-request cookies to Cookie header to avoid httpx deprecation warnings
-        cookies_val = merged.pop("cookies", None)
-        if cookies_val:
-            if isinstance(cookies_val, dict):
-                cookie_str = "; ".join(f"{k}={v}" for k, v in cookies_val.items())
-            else:
-                cookie_str = str(cookies_val)
-            existing_cookie = headers.get("cookie") or headers.get("Cookie")
-            headers["cookie"] = f"{existing_cookie}; {cookie_str}" if existing_cookie else cookie_str
-
-        if headers or not self._owns_client:
-            merged["headers"] = headers
-        return merged
+        return _merge_session_request_kwargs(self._session_headers, kwargs, self._owns_client)
 
     def request(
         self,
@@ -268,25 +276,7 @@ class AsyncClientSession:
         return self._client.is_closed
 
     def _prepare_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        merged = kwargs.copy()
-        headers = dict(self._session_headers)
-        call_headers = merged.pop("headers", None)
-        if call_headers:
-            headers.update(call_headers)
-
-        # Convert per-request cookies to Cookie header to avoid httpx deprecation warnings
-        cookies_val = merged.pop("cookies", None)
-        if cookies_val:
-            if isinstance(cookies_val, dict):
-                cookie_str = "; ".join(f"{k}={v}" for k, v in cookies_val.items())
-            else:
-                cookie_str = str(cookies_val)
-            existing_cookie = headers.get("cookie") or headers.get("Cookie")
-            headers["cookie"] = f"{existing_cookie}; {cookie_str}" if existing_cookie else cookie_str
-
-        if headers or not self._owns_client:
-            merged["headers"] = headers
-        return merged
+        return _merge_session_request_kwargs(self._session_headers, kwargs, self._owns_client)
 
     async def request(
         self,

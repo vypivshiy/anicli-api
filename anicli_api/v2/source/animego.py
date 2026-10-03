@@ -30,6 +30,37 @@ from anicli_api.v2.player import default_registry
 from anicli_api.v2.typing import AnimeExtra, SourceContext
 
 
+def _normalize_slug_and_id(target: Union[Anime, SearchResult, OngoingResult, str, int]) -> tuple[str, str]:
+    """Normalize target entity, URL, slug, or ID into (slug, anime_id)."""
+    if isinstance(target, (SearchResult, OngoingResult)):
+        raw = target.url
+    elif isinstance(target, Anime):
+        raw = target.url or str(target.id)
+    elif isinstance(target, int):
+        raw = str(target)
+    elif isinstance(target, str):
+        raw = target
+    else:
+        raw = str(target)
+
+    clean = raw.strip()
+    if "/anime/" in clean:
+        slug = clean.split("/anime/")[-1].strip("/")
+    else:
+        slug = clean.strip("/")
+
+    if isinstance(target, (Anime, SearchResult, OngoingResult)) and getattr(target, "id", None):
+        anime_id = str(target.id)
+    elif slug.isdigit():
+        anime_id = slug
+    elif "-" in slug:
+        anime_id = slug.rstrip("/").split("-")[-1]
+    else:
+        anime_id = slug
+
+    return slug, anime_id
+
+
 class _AnimeGoTemplate:
     """Core extraction logic for AnimeGo shared across sync and async implementations."""
 
@@ -120,18 +151,7 @@ class _AnimeGoTemplate:
 
     @transfunction
     def get_anime(self: Any, target: Union[SearchResult, OngoingResult, str]) -> Anime:
-        if isinstance(target, (SearchResult, OngoingResult)):
-            raw_url = target.url
-        elif isinstance(target, str):
-            raw_url = target
-        else:
-            raw_url = str(target)
-
-        clean_url = raw_url.strip()
-        if "/anime/" in clean_url:
-            slug = clean_url.split("/anime/")[-1].strip("/")
-        else:
-            slug = clean_url.strip("/")
+        slug, anime_id = _normalize_slug_and_id(target)
 
         try:
             with sync_context:
@@ -146,7 +166,6 @@ class _AnimeGoTemplate:
         title = ""
         description = ""
         thumbnail = None
-        anime_id = slug.split("-")[-1]
         raw_json: dict[str, Any] = {}
         genres: list[str] = []
 
@@ -222,26 +241,8 @@ class _AnimeGoTemplate:
 
     @transfunction
     def get_episodes(self: Any, target: Union[Anime, SearchResult, OngoingResult, str, int]) -> list[Episode]:
-        if isinstance(target, (Anime, SearchResult, OngoingResult)):
-            anime_id = str(target.id)
-            anime_title = getattr(target, "title", "Фильм")
-        elif isinstance(target, int):
-            anime_id = str(target)
-            anime_title = "Фильм"
-        elif isinstance(target, str):
-            target_str = target.strip()
-            if target_str.isdigit():
-                anime_id = target_str
-            elif "/anime/" in target_str:
-                anime_id = target_str.split("/anime/")[-1].rstrip("/").split("-")[-1]
-            elif "-" in target_str:
-                anime_id = target_str.rstrip("/").split("-")[-1]
-            else:
-                anime_id = target_str
-            anime_title = "Фильм"
-        else:
-            anime_id = str(target)
-            anime_title = "Фильм"
+        _, anime_id = _normalize_slug_and_id(target)
+        anime_title = getattr(target, "title", "Фильм") if isinstance(target, (Anime, SearchResult, OngoingResult)) else "Фильм"
 
         try:
             with sync_context:
@@ -491,6 +492,7 @@ class _AnimeGoTemplate:
 class SyncAnimeGo:
     """Synchronous AnimeGo extractor."""
 
+    CAN_RESOLVE_SHIKIMORI: bool = True
     supports_shikimori: bool = True
     supports_ongoing: bool = True
     name: str = "animego"
@@ -551,6 +553,7 @@ class SyncAnimeGo:
 class AnimeGo:
     """Asynchronous AnimeGo extractor."""
 
+    CAN_RESOLVE_SHIKIMORI: bool = True
     supports_shikimori: bool = True
     supports_ongoing: bool = True
     name: str = "animego"

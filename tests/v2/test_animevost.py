@@ -7,7 +7,12 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
-from anicli_api.v2.exceptions import ContentNotFoundError, DetachedEntityError, SourceError
+from anicli_api.v2.exceptions import (
+    ContentNotFoundError,
+    DetachedEntityError,
+    SourceError,
+    UnsupportedFeatureError,
+)
 from anicli_api.v2.models import (
     Anime,
     Episode,
@@ -547,6 +552,59 @@ async def test_async_animevost_lifecycle_and_client_ownership():
     async with AnimeVost() as owned:
         assert not owned.session.is_closed
     assert owned.session.is_closed
+
+
+def test_sync_animevost_shikimori_and_get_sources_numeric():
+    assert SyncAnimeVost.CAN_RESOLVE_SHIKIMORI is False
+    assert AnimeVost.CAN_RESOLVE_SHIKIMORI is False
+
+    client = httpx.Client(transport=httpx.MockTransport(create_mock_handler()))
+    vost = SyncAnimeVost(client=client)
+
+    with pytest.raises(UnsupportedFeatureError) as exc_info:
+        vost.get_by_shikimori_id(1234)
+    assert "Shikimori" in str(exc_info.value)
+
+    # get_sources with int (defaults to episode 1)
+    sources_int = vost.get_sources(1234)
+    assert len(sources_int) == 1
+    assert sources_int[0].episode_id == "1234_1"
+    assert sources_int[0].url == "https://video.animevost.org/480/ep1.mp4"
+
+    # get_sources with numeric string (defaults to episode 1)
+    sources_str = vost.get_sources("1234")
+    assert len(sources_str) == 1
+    assert sources_str[0].episode_id == "1234_1"
+
+    # get_sources with composite string
+    sources_comp = vost.get_sources("1234_2")
+    assert len(sources_comp) == 1
+    assert sources_comp[0].episode_id == "1234_2"
+
+
+@pytest.mark.asyncio
+async def test_async_animevost_shikimori_and_get_sources_numeric():
+    client = httpx.AsyncClient(transport=httpx.MockTransport(create_mock_handler()))
+    vost = AnimeVost(client=client)
+
+    with pytest.raises(UnsupportedFeatureError) as exc_info:
+        await vost.get_by_shikimori_id(1234)
+    assert "Shikimori" in str(exc_info.value)
+
+    # get_sources with int
+    sources_int = await vost.get_sources(1234)
+    assert len(sources_int) == 1
+    assert sources_int[0].episode_id == "1234_1"
+
+    # get_sources with numeric string
+    sources_str = await vost.get_sources("1234")
+    assert len(sources_str) == 1
+    assert sources_str[0].episode_id == "1234_1"
+
+    # get_sources with composite string
+    sources_comp = await vost.get_sources("1234_2")
+    assert len(sources_comp) == 1
+    assert sources_comp[0].episode_id == "1234_2"
 
 
 # ---------------------------------------------------------------------------

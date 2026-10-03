@@ -287,6 +287,27 @@ def test_client_session_custom_headers_non_mutating():
     raw_client.close()
 
 
+def test_injected_client_default_headers_not_wiped():
+    raw_client = httpx.Client(headers={"Authorization": "Bearer 123"})
+    session = ClientSession(client=raw_client)
+    # When caller passes no headers and session has no headers, "headers" should not be set to {}
+    prepared = session._prepare_kwargs({})
+    assert "headers" not in prepared
+
+    prepared_none = session._prepare_kwargs({"headers": None})
+    assert "headers" not in prepared_none
+
+    # When caller passes headers, they should be present
+    prepared_call = session._prepare_kwargs({"headers": {"X-Custom": "val"}})
+    assert prepared_call["headers"] == {"X-Custom": "val"}
+    raw_client.close()
+
+    raw_async = httpx.AsyncClient(headers={"Authorization": "Bearer 123"})
+    async_session = AsyncClientSession(client=raw_async)
+    prepared_async = async_session._prepare_kwargs({})
+    assert "headers" not in prepared_async
+
+
 def test_client_session_error_translation_ddos_and_transport():
     mock_client = MagicMock(spec=httpx.Client)
     mock_client.request.side_effect = DDOSServerDetectError("ddos detected")

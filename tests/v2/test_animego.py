@@ -428,6 +428,7 @@ def test_sync_animego_metadata_and_pipeline_mocked():
     raw_client = httpx.Client(transport=httpx.MockTransport(handler))
     client = SyncAnimeGo(client=raw_client)
 
+    assert client.CAN_RESOLVE_SHIKIMORI is True
     assert client.supports_shikimori is True
     assert client.supports_ongoing is True
     assert client.name == "animego"
@@ -503,6 +504,7 @@ async def test_async_animego_metadata_and_pipeline_mocked():
     raw_async = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     client = AnimeGo(client=raw_async)
 
+    assert client.CAN_RESOLVE_SHIKIMORI is True
     assert client.supports_shikimori is True
     assert client.supports_ongoing is True
     assert client.name == "animego"

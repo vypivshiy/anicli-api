@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import re
 from abc import ABCMeta, abstractmethod
 from functools import wraps
@@ -20,7 +21,34 @@ class _hybrid_method:
         self.fn = fn
 
     def __get__(self, instance: Any, owner: type[Any]) -> Any:
-        target = owner() if instance is None else instance
+        if instance is None:
+            if inspect.isabstract(owner):
+                if inspect.iscoroutinefunction(self.fn):
+                    @wraps(self.fn)
+                    async def async_abstract_wrapper(*args: Any, **kwargs: Any) -> Any:
+                        if args and isinstance(args[0], owner):
+                            return await self.fn(args[0], *args[1:], **kwargs)
+                        raise TypeError(
+                            f"Cannot invoke hybrid method '{self.fn.__name__}' on abstract class '{owner.__name__}' "
+                            f"without an instance. Instantiate a concrete subclass or pass an instance as the first argument."
+                        )
+
+                    return async_abstract_wrapper
+
+                @wraps(self.fn)
+                def sync_abstract_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    if args and isinstance(args[0], owner):
+                        return self.fn(args[0], *args[1:], **kwargs)
+                    raise TypeError(
+                        f"Cannot invoke hybrid method '{self.fn.__name__}' on abstract class '{owner.__name__}' "
+                        f"without an instance. Instantiate a concrete subclass or pass an instance as the first argument."
+                    )
+
+                return sync_abstract_wrapper
+
+            target = owner()
+        else:
+            target = instance
 
         @wraps(self.fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:

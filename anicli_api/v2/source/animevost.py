@@ -15,7 +15,7 @@ from anicli_api.source.parsers.animevost_parser import (
     TransportErr,
 )
 from anicli_api.v2.client import AsyncClientSession, ClientSession
-from anicli_api.v2.exceptions import ContentNotFoundError, SourceError
+from anicli_api.v2.exceptions import ContentNotFoundError, SourceError, UnsupportedFeatureError
 from anicli_api.v2.models import (
     Anime,
     Episode,
@@ -323,33 +323,44 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                 )
             ]
 
+        anime_id: Optional[int] = None
+        ordinal: int = 1
+        source_ep_id: str = target_str
+
         if "_" in target_str:
             parts = target_str.split("_", 1)
             if parts[0].isdigit() and parts[1].isdigit():
                 anime_id = int(parts[0])
                 ordinal = int(parts[1])
-                with sync_context:
-                    result = AnimeVostAPI.playlist(self.http, id=anime_id)
-                with async_context:
-                    result = await_it(AnimeVostAPI.async_playlist(self.http, id=anime_id))
+                source_ep_id = target_str
+        elif target_str.isdigit():
+            anime_id = int(target_str)
+            ordinal = 1
+            source_ep_id = f"{anime_id}_1"
 
-                if isinstance(result, AnimeVostAPIErr404) or not result.is_ok:
-                    raise ContentNotFoundError(f"Playlist for anime {anime_id} not found")
-                items = cast(List[PlaylistResponseJson], result.value)
-                if 1 <= ordinal <= len(items):
-                    item = items[ordinal - 1]
-                    return [
-                        Source(
-                            id=f"{target_str}_animevost",
-                            title="AnimeVost",
-                            url=item["std"] or item["hd"] or "https://api.animevost.org",
-                            episode_id=target_str,
-                            context={},
-                            extra={"std": item["std"], "hd": item["hd"], "preview": item.get("preview", "")},
-                            _client=self,
-                        )
-                    ]
-                raise ContentNotFoundError(f"Episode {ordinal} out of range (total {len(items)})")
+        if anime_id is not None:
+            with sync_context:
+                result = AnimeVostAPI.playlist(self.http, id=anime_id)
+            with async_context:
+                result = await_it(AnimeVostAPI.async_playlist(self.http, id=anime_id))
+
+            if isinstance(result, AnimeVostAPIErr404) or not result.is_ok:
+                raise ContentNotFoundError(f"Playlist for anime {anime_id} not found")
+            items = cast(List[PlaylistResponseJson], result.value)
+            if 1 <= ordinal <= len(items):
+                item = items[ordinal - 1]
+                return [
+                    Source(
+                        id=f"{source_ep_id}_animevost",
+                        title="AnimeVost",
+                        url=item["std"] or item["hd"] or "https://api.animevost.org",
+                        episode_id=source_ep_id,
+                        context={},
+                        extra={"std": item["std"], "hd": item["hd"], "preview": item.get("preview", "")},
+                        _client=self,
+                    )
+                ]
+            raise ContentNotFoundError(f"Episode {ordinal} out of range (total {len(items)})")
 
         raise ValueError(f"Invalid target for get_sources: {target!r}")
 
@@ -429,10 +440,21 @@ class _AnimeVostTemplate(_BaseAnimeVost):
 
         return Media(streams=streams, headers=req_headers)
 
+    @transfunction
+    def get_by_shikimori_id(self: Any, id: Union[int, str]) -> Anime:
+        with sync_context:
+            raise UnsupportedFeatureError("AnimeVost does not support Shikimori resolution.")
+        with async_context:
+            raise UnsupportedFeatureError("AnimeVost does not support Shikimori resolution.")
+
 
 class SyncAnimeVost(_BaseAnimeVost):
     """Synchronous AnimeVost API client."""
 
+    CAN_RESOLVE_SHIKIMORI: bool = False
+    supports_shikimori: bool = False
+    name: str = "animevost"
+    title: str = "AnimeVost"
     BASE_URL = "https://api.animevost.org/v1/"
 
     def __init__(
@@ -479,11 +501,16 @@ class SyncAnimeVost(_BaseAnimeVost):
     get_episodes = _AnimeVostTemplate.get_episodes.get_usual_function()
     get_sources = _AnimeVostTemplate.get_sources.get_usual_function()
     get_media = _AnimeVostTemplate.get_media.get_usual_function()
+    get_by_shikimori_id = _AnimeVostTemplate.get_by_shikimori_id.get_usual_function()
 
 
 class AnimeVost(_BaseAnimeVost):
     """Asynchronous AnimeVost API client."""
 
+    CAN_RESOLVE_SHIKIMORI: bool = False
+    supports_shikimori: bool = False
+    name: str = "animevost"
+    title: str = "AnimeVost"
     BASE_URL = "https://api.animevost.org/v1/"
 
     def __init__(
@@ -532,6 +559,7 @@ class AnimeVost(_BaseAnimeVost):
     get_episodes = _AnimeVostTemplate.get_episodes.get_async_function()
     get_sources = _AnimeVostTemplate.get_sources.get_async_function()
     get_media = _AnimeVostTemplate.get_media.get_async_function()
+    get_by_shikimori_id = _AnimeVostTemplate.get_by_shikimori_id.get_async_function()
 
     # Convenience async aliases
     a_search = search
@@ -540,6 +568,7 @@ class AnimeVost(_BaseAnimeVost):
     a_get_episodes = get_episodes
     a_get_sources = get_sources
     a_get_media = get_media
+    a_get_by_shikimori_id = get_by_shikimori_id
 
 
 __all__ = ["AnimeVost", "SyncAnimeVost"]

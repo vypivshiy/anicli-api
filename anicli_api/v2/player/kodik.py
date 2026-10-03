@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from base64 import b64decode
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from anicli_api.player.parsers.kodik_parser import PageMainKodikMin
@@ -30,7 +30,7 @@ class Kodik(BasePlayerExtractor):
 
     URL_RULE = _KODIK_URL_RULE
     API_CONSTS_PAYLOAD = {"bad_user": False, "info": {}, "cdn_is_working": True}
-    _CACHED_API_PATH: str | None = None
+    _CACHED_API_PATH: Optional[str] = None
 
     @classmethod
     def _build_page_request(
