@@ -90,10 +90,14 @@ line-length = 120
 exclude = [
     "examples",
     "venv",
-    "__init__.py",
     "__template__.py",  # templates
-    "tests",
+    "anicli_api/source/parsers",
+    "anicli_api/player/parsers",
+    "anicli_api/source/animeon_cc.py",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

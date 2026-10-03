@@ -380,9 +380,9 @@ class _AnimeGoTemplate:
         self: Any,
         target: Union[Source, str],
         *,
-        headers: dict[str, str] | None = None,
-        cookies: dict[str, str] | None = None,
-        timeout: float | None = None,
+        headers: Optional[dict[str, str]] = None,
+        cookies: Optional[dict[str, str]] = None,
+        timeout: Optional[float] = None,
         **kwargs: Any,
     ) -> Media:
         if isinstance(target, Source):
