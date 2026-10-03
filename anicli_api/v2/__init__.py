@@ -15,7 +15,18 @@ from anicli_api.v2.exceptions import (
     SourceError,
     UnsupportedFeatureError,
 )
-from anicli_api.v2.models import Media, MediaFormat, MediaStream, asdict
+from anicli_api.v2.models import (
+    Anime,
+    Episode,
+    Media,
+    MediaFormat,
+    MediaStream,
+    OngoingResult,
+    SearchResult,
+    Source,
+    asdict,
+)
+from anicli_api.v2.source import AnimeVost, SyncAnimeVost
 from anicli_api.v2.player import (
     BasePlayerExtractor,
     Kodik,
@@ -50,7 +61,15 @@ __all__ = [
     "Media",
     "MediaStream",
     "MediaFormat",
+    "SearchResult",
+    "OngoingResult",
+    "Anime",
+    "Episode",
+    "Source",
     "asdict",
+    # Sources
+    "AnimeVost",
+    "SyncAnimeVost",
     # Typing
     "MediaStreamExtra",
     "MediaExtra",

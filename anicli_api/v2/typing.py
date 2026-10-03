@@ -46,6 +46,13 @@ class AnimeExtra(TypedDict, total=False):
     rating: float
     votes: int
     alias: str
+    director: str
+    series: str
+    type: str
+    timer: float | str
+    screen_images: list[str]
+    is_favorite: int | bool
+    is_likes: int | bool
     extra: dict[str, Any]
 
 
