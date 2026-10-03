@@ -10,7 +10,7 @@ from anicli_api.v2.typing import AnimeExtra, SourceContext
 
 @dataclass
 class SearchResult:
-    """Represents a search result entry."""
+    """Represents a search result entry from an anime source."""
 
     id: str
     title: str
@@ -21,13 +21,15 @@ class SearchResult:
     _client: Any = field(default=None, repr=False, compare=False)
 
     def get_anime(self) -> Any:
-        """Retrieve the full Anime entity corresponding to this search result."""
+        """Retrieve full Anime metadata for this search result."""
         if self._client is None:
-            raise DetachedEntityError("Entity is detached from client session. Use client.get_anime(entity) instead.")
+            raise DetachedEntityError(
+                "Entity is detached from client session. Use client.get_anime(entity) instead."
+            )
         return self._client.get_anime(self)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize SearchResult to a pure JSON-serializable dictionary excluding _client."""
+        """Serialize SearchResult to a pure JSON-serializable dictionary without client references."""
         return {
             "id": self.id,
             "title": self.title,
@@ -38,7 +40,7 @@ class SearchResult:
         }
 
     def to_json(self, **kwargs: Any) -> str:
-        """Serialize SearchResult to JSON string."""
+        """Serialize SearchResult to a JSON string."""
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod
@@ -65,7 +67,7 @@ class SearchResult:
 
 @dataclass
 class OngoingResult:
-    """Represents an ongoing/recently updated anime entry."""
+    """Represents an ongoing/recently updated anime release entry."""
 
     id: str
     title: str
@@ -76,13 +78,15 @@ class OngoingResult:
     _client: Any = field(default=None, repr=False, compare=False)
 
     def get_anime(self) -> Any:
-        """Retrieve the full Anime entity corresponding to this ongoing result."""
+        """Retrieve full Anime metadata for this ongoing result."""
         if self._client is None:
-            raise DetachedEntityError("Entity is detached from client session. Use client.get_anime(entity) instead.")
+            raise DetachedEntityError(
+                "Entity is detached from client session. Use client.get_anime(entity) instead."
+            )
         return self._client.get_anime(self)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize OngoingResult to a pure JSON-serializable dictionary excluding _client."""
+        """Serialize OngoingResult to a pure JSON-serializable dictionary without client references."""
         return {
             "id": self.id,
             "title": self.title,
@@ -93,7 +97,7 @@ class OngoingResult:
         }
 
     def to_json(self, **kwargs: Any) -> str:
-        """Serialize OngoingResult to JSON string."""
+        """Serialize OngoingResult to a JSON string."""
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod
@@ -140,7 +144,7 @@ class Anime:
         return self._client.get_episodes(self)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize Anime to a pure JSON-serializable dictionary excluding _client."""
+        """Serialize Anime to a pure JSON-serializable dictionary without client references."""
         return {
             "id": self.id,
             "title": self.title,
@@ -152,7 +156,7 @@ class Anime:
         }
 
     def to_json(self, **kwargs: Any) -> str:
-        """Serialize Anime to JSON string."""
+        """Serialize Anime to a JSON string."""
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod
@@ -198,7 +202,7 @@ class Episode:
         return self._client.get_sources(self)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize Episode to a pure JSON-serializable dictionary excluding _client."""
+        """Serialize Episode to a pure JSON-serializable dictionary without client references."""
         return {
             "id": self.id,
             "title": self.title,
@@ -208,7 +212,7 @@ class Episode:
         }
 
     def to_json(self, **kwargs: Any) -> str:
-        """Serialize Episode to JSON string."""
+        """Serialize Episode to a JSON string."""
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod
@@ -234,7 +238,7 @@ class Episode:
 
 @dataclass
 class Source:
-    """Represents a player/video source for an episode."""
+    """Represents a video source (player embed) for an episode with extraction context."""
 
     id: str
     title: str
@@ -253,7 +257,7 @@ class Source:
         return self._client.get_media(self)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize Source to a pure JSON-serializable dictionary excluding _client."""
+        """Serialize Source to a pure JSON-serializable dictionary without client references."""
         return {
             "id": self.id,
             "title": self.title,
@@ -264,7 +268,7 @@ class Source:
         }
 
     def to_json(self, **kwargs: Any) -> str:
-        """Serialize Source to JSON string."""
+        """Serialize Source to a JSON string."""
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod

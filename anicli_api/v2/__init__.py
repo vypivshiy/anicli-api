@@ -26,7 +26,6 @@ from anicli_api.v2.models import (
     Source,
     asdict,
 )
-from anicli_api.v2.source import AnimeVost, SyncAnimeVost
 from anicli_api.v2.player import (
     BasePlayerExtractor,
     Kodik,
@@ -38,6 +37,12 @@ from anicli_api.v2.player import (
     register,
     resolve,
     unregister,
+)
+from anicli_api.v2.source import (
+    AnimeGo,
+    AnimeVost,
+    SyncAnimeGo,
+    SyncAnimeVost,
 )
 from anicli_api.v2.typing import (
     AnimeExtra,
@@ -67,9 +72,6 @@ __all__ = [
     "Episode",
     "Source",
     "asdict",
-    # Sources
-    "AnimeVost",
-    "SyncAnimeVost",
     # Typing
     "MediaStreamExtra",
     "MediaExtra",
@@ -91,4 +93,9 @@ __all__ = [
     "extract",
     "async_extract",
     "a_extract",
+    # Sources
+    "AnimeGo",
+    "SyncAnimeGo",
+    "AnimeVost",
+    "SyncAnimeVost",
 ]
