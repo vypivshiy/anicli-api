@@ -31,9 +31,11 @@ from anicli_api.v2.typing import AnimeExtra
 class _BaseAnimeVost:
     """Common helper methods shared between sync and async AnimeVost extractors."""
 
-    def _extract_id(self, target: Union[Anime, SearchResult, OngoingResult, str, int]) -> int:
+    def _extract_id(self, target: Union[Anime, SearchResult, OngoingResult, str, int, dict[str, Any]]) -> int:
         if isinstance(target, (Anime, SearchResult, OngoingResult)):
             return int(target.id)
+        if isinstance(target, dict) and "id" in target:
+            return int(target["id"])
         if isinstance(target, int):
             return target
         if isinstance(target, str):
@@ -190,6 +192,17 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                 raw_data=raw_data,
             )
 
+        if isinstance(target, dict) and "title" in target:
+            target_id = str(target.get("id", ""))
+            return self._item_to_anime(
+                target_id=target_id,
+                title=target["title"],
+                url=target.get("url", f"https://animevost.org/tip/tv/{target_id}-anime.html"),
+                thumbnail=target.get("urlImagePreview"),
+                description=target.get("description"),
+                raw_data=target,
+            )
+
         # Check if target is a string query rather than an ID
         is_query = False
         if isinstance(target, str):
@@ -341,17 +354,35 @@ class _AnimeVostTemplate(_BaseAnimeVost):
         raise ValueError(f"Invalid target for get_sources: {target!r}")
 
     @transfunction
-    def get_media(self: Any, target: Union[Source, str]) -> Media:
+    def get_media(
+        self: Any,
+        target: Union[Source, str],
+        *,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> Media:
         if isinstance(target, Source):
             std_url = target.extra.get("std") or target.url
             hd_url = target.extra.get("hd")
-            headers = dict(target.context.get("headers", {}))
+            req_headers = dict(target.context.get("headers", {}))
         elif isinstance(target, str):
             std_url = target
             hd_url = None
-            headers = {}
+            req_headers = {}
         else:
             raise ValueError(f"Invalid target for get_media: {target!r}")
+
+        if headers:
+            req_headers.update(headers)
+
+        req_kwargs: dict[str, Any] = {
+            "timeout": timeout if timeout is not None else 5.0,
+        }
+        if req_headers:
+            req_kwargs["headers"] = req_headers
+        if cookies is not None:
+            req_kwargs["cookies"] = cookies
 
         streams: list[MediaStream] = []
         if std_url and std_url != "https://api.animevost.org":
@@ -361,7 +392,7 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                     url=std_url,
                     quality=quality,
                     format="mp4",
-                    headers=headers,
+                    headers=req_headers,
                 )
             )
 
@@ -370,7 +401,8 @@ class _AnimeVostTemplate(_BaseAnimeVost):
             with sync_context:
                 has_hd = False
                 try:
-                    resp = self.session.head(hd_url, follow_redirects=True, timeout=5.0)
+                    head_fn = getattr(self.http, "head", None) or self.session.head
+                    resp = head_fn(hd_url, follow_redirects=True, **req_kwargs)
                     if resp.is_success:
                         has_hd = True
                 except Exception:
@@ -378,7 +410,8 @@ class _AnimeVostTemplate(_BaseAnimeVost):
             with async_context:
                 has_hd = False
                 try:
-                    resp = await_it(self.session.head(hd_url, follow_redirects=True, timeout=5.0))
+                    head_fn = getattr(self.http, "head", None) or self.session.head
+                    resp = await_it(head_fn(hd_url, follow_redirects=True, **req_kwargs))
                     if resp.is_success:
                         has_hd = True
                 except Exception:
@@ -390,11 +423,11 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                     url=hd_url,
                     quality=720,
                     format="mp4",
-                    headers=headers,
+                    headers=req_headers,
                 )
             )
 
-        return Media(streams=streams, headers=headers)
+        return Media(streams=streams, headers=req_headers)
 
 
 class SyncAnimeVost(_BaseAnimeVost):

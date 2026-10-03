@@ -88,7 +88,7 @@ class PlayerRegistry:
         """Resolve player extractor and synchronously extract Media."""
         player_cls = self.resolve(url)
         player = player_cls(session=session, client=client, proxy=proxy, headers=headers, **kwargs)
-        return player.extract(url, context=context)
+        return player.extract(url, context=context, headers=headers, **kwargs)
 
     async def async_extract(
         self,
@@ -110,7 +110,7 @@ class PlayerRegistry:
             headers=headers,
             **kwargs,
         )
-        return await player.async_extract(url, context=context)
+        return await player.async_extract(url, context=context, headers=headers, **kwargs)
 
     async def a_extract(
         self,

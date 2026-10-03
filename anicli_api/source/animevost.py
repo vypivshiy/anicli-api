@@ -1,176 +1,271 @@
 from __future__ import annotations
-from typing import List, cast
 
-import httpx
+from typing import Any, Optional
+
 from attrs import define, field
 
-from anicli_api.base import BaseAnime, BaseEpisode, BaseExtractor, BaseOngoing, BaseSearch, BaseSource
-from anicli_api.player.base import Video  # direct make this object
-from anicli_api.source.parsers.animevost_parser import AnimeVostAPI, PlaylistResponseJson, SearchResponseJson, ItemJson
+from anicli_api.base import (
+    BaseAnime,
+    BaseEpisode,
+    BaseExtractor,
+    BaseOngoing,
+    BaseSearch,
+    BaseSource,
+)
+from anicli_api.player.base import Video
+from anicli_api.source.parsers.animevost_parser import (
+    ItemJson,
+    PlaylistResponseJson,
+    SearchResponseJson,  # noqa: F401
+)
+from anicli_api.v2.models import (
+    Anime as V2Anime,
+    Episode as V2Episode,
+    OngoingResult,
+    SearchResult,
+    Source as V2Source,
+)
+from anicli_api.v2.source.animevost import AnimeVost, SyncAnimeVost
 
 
 class Extractor(BaseExtractor):
     BASE_URL = "https://api.animevost.org/v1/"
 
     def search(self, query: str) -> list["Search"]:
-        result = AnimeVostAPI.search(self.http, query=query)
-        if not result.is_ok:
-            # TODO: handle errors
+        v2 = SyncAnimeVost(client=self.http)
+        try:
+            results = v2.search(query)
+        except Exception:
             return []
-        value = result.value
-        value = cast(SearchResponseJson, value)
-        results = [
+        return [
             Search(
-                title=data["title"],
-                thumbnail=data["urlImagePreview"],
-                url="_",  # stub,
-                data=data,
+                title=res.title,
+                thumbnail=res.thumbnail or "",
+                url=res.url,
+                data=res.extra,
+                _v2_result=res,
                 **self._kwargs_http,
             )
-            for data in value["data"]
+            for res in results
         ]
-        return results
 
     async def a_search(self, query: str) -> list["Search"]:
-        result = await AnimeVostAPI.async_search(self.http_async, query=query)
-        if not result.is_ok:
-            # TODO: handle errors
+        v2 = AnimeVost(async_client=self.http_async)
+        try:
+            results = await v2.search(query)
+        except Exception:
             return []
-        value = result.value
-        value = cast(SearchResponseJson, value)
-        results = [
+        return [
             Search(
-                title=data["title"],
-                thumbnail=data["urlImagePreview"],
-                url="_",  # stub,
-                data=data,
+                title=res.title,
+                thumbnail=res.thumbnail or "",
+                url=res.url,
+                data=res.extra,
+                _v2_result=res,
                 **self._kwargs_http,
             )
-            for data in value["data"]
+            for res in results
         ]
-        return results
 
     def ongoing(self) -> list["Ongoing"]:
-        # hardcoded values: get last 20 ongoings
-        result = AnimeVostAPI.last(self.http, page=1, quantity=20)
-        if not result.is_ok:
-            # TODO: handle errors
+        v2 = SyncAnimeVost(client=self.http)
+        try:
+            results = v2.ongoing(page=1, quantity=20)
+        except Exception:
             return []
-        value = result.value
-        value = cast(SearchResponseJson, value)
-        results = [
+        return [
             Ongoing(
-                title=data["title"],
-                thumbnail=data["urlImagePreview"],
-                url="_",  # stub,
-                data=data,
+                title=res.title,
+                thumbnail=res.thumbnail or "",
+                url=res.url,
+                data=res.extra,
+                _v2_result=res,
                 **self._kwargs_http,
             )
-            for data in value["data"]
+            for res in results
         ]
-        return results
 
     async def a_ongoing(self) -> list["Ongoing"]:
-        result = await AnimeVostAPI.async_last(self.http_async, page=1, quantity=20)
-        if not result.is_ok:
-            # TODO: handle errors
+        v2 = AnimeVost(async_client=self.http_async)
+        try:
+            results = await v2.ongoing(page=1, quantity=20)
+        except Exception:
             return []
-        value = result.value
-        value = cast(SearchResponseJson, value)
-        results = [
+        return [
             Ongoing(
-                title=data["title"],
-                thumbnail=data["urlImagePreview"],
-                url="_",  # stub,
-                data=data,
+                title=res.title,
+                thumbnail=res.thumbnail or "",
+                url=res.url,
+                data=res.extra,
+                _v2_result=res,
                 **self._kwargs_http,
             )
-            for data in value["data"]
+            for res in results
         ]
-        return results
 
 
 @define(kw_only=True)
 class Search(BaseSearch):
-    data: ItemJson
+    data: ItemJson = field(factory=dict)
+    _v2_result: Optional[SearchResult] = field(default=None, repr=False, alias="_v2_result")
 
     def get_anime(self) -> "Anime":
+        v2 = SyncAnimeVost(client=self.http)
+        target = self._v2_result if self._v2_result is not None else self.data
+        if not target and self.url and self.url != "_":
+            target = self.url
+        v2_anime = v2.get_anime(target)
+        raw_data = v2_anime.extra.get("raw_response", self.data)
         return Anime(
-            title=self.data["title"],
-            description=self.data["description"],
-            thumbnail=self.data["urlImagePreview"],
-            data=self.data,
+            title=v2_anime.title,
+            description=v2_anime.description or "",
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            data=raw_data,
+            _v2_anime=v2_anime,
             **self._kwargs_http,
         )
 
     async def a_get_anime(self) -> "Anime":
-        return self.get_anime()
+        v2 = AnimeVost(async_client=self.http_async)
+        target = self._v2_result if self._v2_result is not None else self.data
+        if not target and self.url and self.url != "_":
+            target = self.url
+        v2_anime = await v2.get_anime(target)
+        raw_data = v2_anime.extra.get("raw_response", self.data)
+        return Anime(
+            title=v2_anime.title,
+            description=v2_anime.description or "",
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            data=raw_data,
+            _v2_anime=v2_anime,
+            **self._kwargs_http,
+        )
 
 
 @define(kw_only=True)
 class Ongoing(BaseOngoing):
-    data: ItemJson
+    data: ItemJson = field(factory=dict)
+    _v2_result: Optional[OngoingResult] = field(default=None, repr=False, alias="_v2_result")
 
     def get_anime(self) -> "Anime":
+        v2 = SyncAnimeVost(client=self.http)
+        target = self._v2_result if self._v2_result is not None else self.data
+        if not target and self.url and self.url != "_":
+            target = self.url
+        v2_anime = v2.get_anime(target)
+        raw_data = v2_anime.extra.get("raw_response", self.data)
         return Anime(
-            title=self.data["title"],
-            description=self.data["description"],
-            thumbnail=self.data["urlImagePreview"],
-            data=self.data,
+            title=v2_anime.title,
+            description=v2_anime.description or "",
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            data=raw_data,
+            _v2_anime=v2_anime,
             **self._kwargs_http,
         )
 
     async def a_get_anime(self) -> "Anime":
-        return self.get_anime()
+        v2 = AnimeVost(async_client=self.http_async)
+        target = self._v2_result if self._v2_result is not None else self.data
+        if not target and self.url and self.url != "_":
+            target = self.url
+        v2_anime = await v2.get_anime(target)
+        raw_data = v2_anime.extra.get("raw_response", self.data)
+        return Anime(
+            title=v2_anime.title,
+            description=v2_anime.description or "",
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            data=raw_data,
+            _v2_anime=v2_anime,
+            **self._kwargs_http,
+        )
 
 
 @define(kw_only=True)
 class Anime(BaseAnime):
-    data: ItemJson
-
-    async def a_get_episodes(self) -> list["Episode"]:
-        result = await AnimeVostAPI.async_playlist(self.http_async, id=self.data["id"])
-        if not result.is_ok:
-            # TODO: handle errors
-            return []
-        value = result.value
-        value = cast(List[PlaylistResponseJson], value)
-        results = [
-            Episode(title=data["name"], ordinal=i, data=data, **self._kwargs_http) for i, data in enumerate(value, 1)
-        ]
-        return results
+    data: ItemJson = field(factory=dict)
+    _v2_anime: Optional[V2Anime] = field(default=None, repr=False, alias="_v2_anime")
 
     def get_episodes(self) -> list["Episode"]:
-        result = AnimeVostAPI.playlist(self.http, id=self.data["id"])
-        if not result.is_ok:
-            # TODO: handle errors
-            return []
-        value = result.value
-        value = cast(List[PlaylistResponseJson], value)
-        results = [
-            Episode(title=data["name"], ordinal=i, data=data, **self._kwargs_http) for i, data in enumerate(value, 1)
+        v2 = SyncAnimeVost(client=self.http)
+        target: Any = self._v2_anime if self._v2_anime is not None else (self.data.get("id") or self.title)
+        v2_episodes = v2.get_episodes(target)
+        return [
+            Episode(
+                title=ep.title,
+                ordinal=ep.ordinal,
+                data=ep.extra.get("data", {}),
+                _v2_episode=ep,
+                **self._kwargs_http,
+            )
+            for ep in v2_episodes
         ]
-        return results
+
+    async def a_get_episodes(self) -> list["Episode"]:
+        v2 = AnimeVost(async_client=self.http_async)
+        target: Any = self._v2_anime if self._v2_anime is not None else (self.data.get("id") or self.title)
+        v2_episodes = await v2.get_episodes(target)
+        return [
+            Episode(
+                title=ep.title,
+                ordinal=ep.ordinal,
+                data=ep.extra.get("data", {}),
+                _v2_episode=ep,
+                **self._kwargs_http,
+            )
+            for ep in v2_episodes
+        ]
 
 
 @define(kw_only=True)
 class Episode(BaseEpisode):
-    # video meta
-    data: PlaylistResponseJson
+    data: PlaylistResponseJson = field(factory=dict)
+    _v2_episode: Optional[V2Episode] = field(default=None, repr=False, alias="_v2_episode")
 
     def get_sources(self) -> list["Source"]:
+        v2 = SyncAnimeVost(client=self.http)
+        target = self._v2_episode
+        if target is None:
+            target = V2Episode(
+                id=str(self.data.get("id", self.ordinal)),
+                title=self.title,
+                ordinal=self.ordinal,
+                extra={"data": self.data, "std": self.data.get("std", ""), "hd": self.data.get("hd", "")},
+            )
+        v2_sources = v2.get_sources(target)
         return [
             Source(
-                title="Animevost",
-                url="https://api.animevost.org",
-                hd=self.data["hd"],
-                std=self.data["std"],
+                title=src.title,
+                url=src.url,
+                hd=src.extra.get("hd", self.data.get("hd", "")),
+                std=src.extra.get("std", self.data.get("std", "")),
+                _v2_source=src,
                 **self._kwargs_http,
             )
+            for src in v2_sources
         ]
 
     async def a_get_sources(self) -> list["Source"]:
-        return self.get_sources()
+        v2 = AnimeVost(async_client=self.http_async)
+        target = self._v2_episode
+        if target is None:
+            target = V2Episode(
+                id=str(self.data.get("id", self.ordinal)),
+                title=self.title,
+                ordinal=self.ordinal,
+                extra={"data": self.data, "std": self.data.get("std", ""), "hd": self.data.get("hd", "")},
+            )
+        v2_sources = await v2.get_sources(target)
+        return [
+            Source(
+                title=src.title,
+                url=src.url,
+                hd=src.extra.get("hd", self.data.get("hd", "")),
+                std=src.extra.get("std", self.data.get("std", "")),
+                _v2_source=src,
+                **self._kwargs_http,
+            )
+            for src in v2_sources
+        ]
 
     def __str__(self):
         return self.title
@@ -180,36 +275,66 @@ class Episode(BaseEpisode):
 class Source(BaseSource):
     _hd: str = field(alias="hd")
     _std: str = field(alias="std")
+    _v2_source: Optional[V2Source] = field(default=None, repr=False, alias="_v2_source")
+
+    @property
+    def hd(self) -> str:
+        return self._hd
+
+    @property
+    def std(self) -> str:
+        return self._std
 
     def get_videos(
-        self, *, headers: dict | None = None, cookies: dict | None = None, timeout: float | None = None
+        self,
+        *,
+        headers: dict | None = None,
+        cookies: dict | None = None,
+        timeout: float | None = None,
     ) -> list[Video]:
-        req = self._request_kwargs(headers, cookies, timeout if timeout is not None else 5.0)
-        videos = [Video(type="mp4", quality=480, url=self._std)]
-        try:
-            # может отстуствовать HD (720p) видео
-            # делаем пробу
-            if self.http.head(self._hd, follow_redirects=True, **req).is_success:
-                videos.append(Video(type="mp4", quality=720, url=self._hd))
-        except httpx.HTTPError:
-            pass
-        return videos
+        target = self._v2_source
+        if target is None:
+            target = V2Source(
+                id="legacy_animevost",
+                title=self.title,
+                url=self.url,
+                episode_id=None,
+                context={},
+                extra={"std": self._std, "hd": self._hd},
+            )
+        v2 = SyncAnimeVost(client=self.http)
+        media = v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
+        return [
+            Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
+            for s in media.streams
+        ]
 
     async def a_get_videos(
-        self, *, headers: dict | None = None, cookies: dict | None = None, timeout: float | None = None
+        self,
+        *,
+        headers: dict | None = None,
+        cookies: dict | None = None,
+        timeout: float | None = None,
     ) -> list[Video]:
-        # может отстуствовать HD (720p) видео
-        # делаем пробу
-        req = self._request_kwargs(headers, cookies, timeout if timeout is not None else 5.0)
-        videos = [Video(type="mp4", quality=480, url=self._std)]
-        try:
-            resp = await self.http_async.head(self._hd, follow_redirects=True, **req)
-            if resp.is_success:
-                videos.append(Video(type="mp4", quality=720, url=self._hd))
-        except httpx.HTTPError:
-            pass
-        return videos
+        target = self._v2_source
+        if target is None:
+            target = V2Source(
+                id="legacy_animevost",
+                title=self.title,
+                url=self.url,
+                episode_id=None,
+                context={},
+                extra={"std": self._std, "hd": self._hd},
+            )
+        v2 = AnimeVost(async_client=self.http_async)
+        media = await v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
+        return [
+            Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
+            for s in media.streams
+        ]
 
+
+__all__ = ["Extractor", "Search", "Ongoing", "Anime", "Episode", "Source"]
 
 if __name__ == "__main__":
     from anicli_api.tools.dummy_cli import cli

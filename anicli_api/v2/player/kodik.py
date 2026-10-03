@@ -178,7 +178,11 @@ class Kodik(BasePlayerExtractor):
             raise PlayerError(f"Invalid URL for Kodik player: {url}", url=url, player="kodik")
 
         page_headers, cookies = self._build_page_request(context, kwargs)
-        resp = self.session.get(url, headers=page_headers, cookies=cookies)
+        req_kwargs: dict[str, Any] = {}
+        if "timeout" in kwargs and kwargs["timeout"] is not None:
+            req_kwargs["timeout"] = kwargs["timeout"]
+
+        resp = self.session.get(url, headers=page_headers, cookies=cookies, **req_kwargs)
         self._check_page_errors(resp, url)
 
         try:
@@ -192,7 +196,12 @@ class Kodik(BasePlayerExtractor):
         player_js_path = page["player_js_path"]
 
         if not self._CACHED_API_PATH:
-            resp_js = self.session.get(f"https://{netloc}{player_js_path}", headers=page_headers, cookies=cookies)
+            resp_js = self.session.get(
+                f"https://{netloc}{player_js_path}",
+                headers=page_headers,
+                cookies=cookies,
+                **req_kwargs,
+            )
             self._update_api_path(resp_js.text)
 
         api_url = f"https://{netloc}{self._CACHED_API_PATH}"
@@ -201,17 +210,34 @@ class Kodik(BasePlayerExtractor):
             "referer": url,
             "accept": "application/json, text/javascript, */*; q=0.01",
         }
-        resp_api = self.session.post(api_url, data=api_payload, headers=api_headers, cookies=cookies)
+        resp_api = self.session.post(
+            api_url,
+            data=api_payload,
+            headers=api_headers,
+            cookies=cookies,
+            **req_kwargs,
+        )
 
         # Check cache manifest error before attempting API path refresh
         self._check_cache_manifest_error(resp_api, url)
 
         # Handle expired API path
         if not resp_api.is_success:
-            resp_js = self.session.get(f"https://{netloc}{player_js_path}", headers=page_headers, cookies=cookies)
+            resp_js = self.session.get(
+                f"https://{netloc}{player_js_path}",
+                headers=page_headers,
+                cookies=cookies,
+                **req_kwargs,
+            )
             self._update_api_path(resp_js.text)
             api_url = f"https://{netloc}{self._CACHED_API_PATH}"
-            resp_api = self.session.post(api_url, data=api_payload, headers=api_headers, cookies=cookies)
+            resp_api = self.session.post(
+                api_url,
+                data=api_payload,
+                headers=api_headers,
+                cookies=cookies,
+                **req_kwargs,
+            )
 
         self._check_api_errors(resp_api, url)
         return self._build_media(resp_api, netloc)
@@ -228,7 +254,11 @@ class Kodik(BasePlayerExtractor):
             raise PlayerError(f"Invalid URL for Kodik player: {url}", url=url, player="kodik")
 
         page_headers, cookies = self._build_page_request(context, kwargs)
-        resp = await self.async_session.get(url, headers=page_headers, cookies=cookies)
+        req_kwargs: dict[str, Any] = {}
+        if "timeout" in kwargs and kwargs["timeout"] is not None:
+            req_kwargs["timeout"] = kwargs["timeout"]
+
+        resp = await self.async_session.get(url, headers=page_headers, cookies=cookies, **req_kwargs)
         self._check_page_errors(resp, url)
 
         try:
@@ -243,7 +273,10 @@ class Kodik(BasePlayerExtractor):
 
         if not self._CACHED_API_PATH:
             resp_js = await self.async_session.get(
-                f"https://{netloc}{player_js_path}", headers=page_headers, cookies=cookies
+                f"https://{netloc}{player_js_path}",
+                headers=page_headers,
+                cookies=cookies,
+                **req_kwargs,
             )
             self._update_api_path(resp_js.text)
 
@@ -253,7 +286,13 @@ class Kodik(BasePlayerExtractor):
             "referer": url,
             "accept": "application/json, text/javascript, */*; q=0.01",
         }
-        resp_api = await self.async_session.post(api_url, data=api_payload, headers=api_headers, cookies=cookies)
+        resp_api = await self.async_session.post(
+            api_url,
+            data=api_payload,
+            headers=api_headers,
+            cookies=cookies,
+            **req_kwargs,
+        )
 
         # Check cache manifest error before attempting API path refresh
         self._check_cache_manifest_error(resp_api, url)
@@ -261,11 +300,20 @@ class Kodik(BasePlayerExtractor):
         # Handle expired API path
         if not resp_api.is_success:
             resp_js = await self.async_session.get(
-                f"https://{netloc}{player_js_path}", headers=page_headers, cookies=cookies
+                f"https://{netloc}{player_js_path}",
+                headers=page_headers,
+                cookies=cookies,
+                **req_kwargs,
             )
             self._update_api_path(resp_js.text)
             api_url = f"https://{netloc}{self._CACHED_API_PATH}"
-            resp_api = await self.async_session.post(api_url, data=api_payload, headers=api_headers, cookies=cookies)
+            resp_api = await self.async_session.post(
+                api_url,
+                data=api_payload,
+                headers=api_headers,
+                cookies=cookies,
+                **req_kwargs,
+            )
 
         self._check_api_errors(resp_api, url)
         return self._build_media(resp_api, netloc)

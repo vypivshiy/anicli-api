@@ -2,22 +2,39 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import List
+from typing import Any, List, Optional, cast
 
-from attr import define
+from attr import define, field
 from httpx import Response
 
-from anicli_api.base import BaseAnime, BaseEpisode, BaseExtractor, BaseOngoing, BaseSearch, BaseSource
+from anicli_api.base import (
+    BaseAnime,
+    BaseEpisode,
+    BaseExtractor,
+    BaseOngoing,
+    BaseSearch,
+    BaseSource,
+)
+from anicli_api.player.base import Video
 from anicli_api.source.parsers.animego_parser import (
-    PageAnime,
-    PageEpisode,
-    PageOngoing,
-    PageSearch,
-    PageSource,
     ContentJson,
     EpisodeVideosType,
+    PageAnime,
+    PageEpisode as PageEpisode,  # noqa: F401
     PageEpisodeType,
+    PageOngoing as PageOngoing,  # noqa: F401
+    PageSearch as PageSearch,  # noqa: F401
+    PageSource as PageSource,  # noqa: F401
 )
+from anicli_api.v2.models import (
+    Anime as V2Anime,
+    Episode as V2Episode,
+    OngoingResult,
+    SearchResult,
+    Source as V2Source,
+)
+from anicli_api.v2.source.animego import AnimeGo, SyncAnimeGo
+from anicli_api.v2.typing import SourceContext
 
 logger = logging.getLogger("anicli-api")
 
@@ -48,72 +65,119 @@ class Extractor(BaseExtractor):
         return list(sorted_ongs.values())
 
     def search(self, query: str) -> list["Search"]:
-        results = PageSearch.fetch(self.http, query=query)
+        v2 = SyncAnimeGo(client=self.http)
+        try:
+            results = v2.search(query)
+        except Exception:
+            return []
         return [
-            Search(title=i["title"], thumbnail=i["thumbnail"], url=i["url_path"], **self._kwargs_http)
-            for i in results.parse()
+            Search(
+                title=item.title,
+                thumbnail=item.thumbnail or "",
+                url=item.extra.get("url_path", item.url.replace(self.BASE_URL, "")),
+                _v2_result=item,
+                **self._kwargs_http,
+            )
+            for item in results
         ]
 
     async def a_search(self, query: str) -> list["Search"]:
-        results = await PageSearch.async_fetch(self.http_async, query=query)
+        v2 = AnimeGo(async_client=self.http_async)
+        try:
+            results = await v2.search(query)
+        except Exception:
+            return []
         return [
-            Search(title=i["title"], thumbnail=i["thumbnail"], url=i["url_path"], **self._kwargs_http)
-            for i in results.parse()
+            Search(
+                title=item.title,
+                thumbnail=item.thumbnail or "",
+                url=item.extra.get("url_path", item.url.replace(self.BASE_URL, "")),
+                _v2_result=item,
+                **self._kwargs_http,
+            )
+            for item in results
         ]
 
     def ongoing(self) -> list["Ongoing"]:
-        results = PageOngoing.fetch(self.http)
+        v2 = SyncAnimeGo(client=self.http)
+        try:
+            results = v2.ongoing()
+        except Exception:
+            return []
         ongoings = [
             Ongoing(
-                title=i["title"],
-                thumbnail=i["thumbnail"],
-                episode=i["episode"],
-                dub=i["dub"],
-                url=i["url_path"],
+                title=item.title,
+                thumbnail=item.thumbnail or "",
+                url=item.extra.get("url_path", item.url.replace(self.BASE_URL, "")),
+                episode=item.extra.get("episode", ""),
+                dub=item.extra.get("dub", ""),
+                _v2_result=item,
                 **self._kwargs_http,
             )
-            for i in results.parse()
+            for item in results
         ]
         return self._remove_ongoings_dups(ongoings)
 
     async def a_ongoing(self) -> list["Ongoing"]:
-        results = await PageOngoing.async_fetch(self.http_async)
+        v2 = AnimeGo(async_client=self.http_async)
+        try:
+            results = await v2.ongoing()
+        except Exception:
+            return []
         ongoings = [
             Ongoing(
-                title=i["title"],
-                thumbnail=i["thumbnail"],
-                episode=i["episode"],
-                dub=i["dub"],
-                url=i["url_path"],
+                title=item.title,
+                thumbnail=item.thumbnail or "",
+                url=item.extra.get("url_path", item.url.replace(self.BASE_URL, "")),
+                episode=item.extra.get("episode", ""),
+                dub=item.extra.get("dub", ""),
+                _v2_result=item,
                 **self._kwargs_http,
             )
-            for i in results.parse()
+            for item in results
         ]
         return self._remove_ongoings_dups(ongoings)
 
 
 @define(kw_only=True)
 class Search(BaseSearch):
+    _v2_result: Optional[SearchResult] = field(default=None, repr=False, alias="_v2_result")
+
     def get_anime(self) -> "Anime":
-        # manual parse instead use .fetch() constructor: title can be not allowed
-        resp = self.http.get(Extractor.BASE_URL + self.url)
-        return self._extract(resp.text) if self._is_valid_page(resp) else self._create_anime()
+        v2 = SyncAnimeGo(client=self.http)
+        target = self._v2_result if self._v2_result is not None else self.url
+        v2_anime = v2.get_anime(target)
+        return Anime(
+            title=v2_anime.title,
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            description=v2_anime.description or "",
+            id=v2_anime.id,
+            raw_json=v2_anime.extra.get("raw_response", {}),
+            _v2_anime=v2_anime,
+            **self._kwargs_http,
+        )
 
     async def a_get_anime(self) -> "Anime":
-        resp = await self.http_async.get(Extractor.BASE_URL + self.url)
-        return self._extract(resp.text) if self._is_valid_page(resp) else self._create_anime()
+        v2 = AnimeGo(async_client=self.http_async)
+        target = self._v2_result if self._v2_result is not None else self.url
+        v2_anime = await v2.get_anime(target)
+        return Anime(
+            title=v2_anime.title,
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            description=v2_anime.description or "",
+            id=v2_anime.id,
+            raw_json=v2_anime.extra.get("raw_response", {}),
+            _v2_anime=v2_anime,
+            **self._kwargs_http,
+        )
 
     def _extract(self, resp: str) -> "Anime":
         return Anime(**PageAnime(resp).parse(), **self._kwargs_http)
 
     @staticmethod
     def _is_valid_page(resp: Response) -> bool:
-        # hided, but API requests by anime_id MAYBE still works.
-        # example:
-        # https://animego.me/anime/ya-predpochitayu-zlodeyku-2413
         if resp.is_success:
             return True
-
         logger.warning(
             "%s returns status code [%s] content-length=%s",
             resp.url,
@@ -123,35 +187,29 @@ class Search(BaseSearch):
         return False
 
     def _create_anime(self) -> "Anime":
-        # fallback
-        # skip extract metadata and manually create the object (API requests maybe still works)
         return Anime(
             title=self.title,
             thumbnail=self.thumbnail,
             description="",
-            # id for API requests contains in url
             id=self.url.split("-")[-1],
-            raw_json={},  # type: ignore
+            raw_json={},
             **self._kwargs_http,
         )
 
 
 @define(kw_only=True)
 class Ongoing(BaseOngoing):
-    episode: str
-    dub: str
+    episode: str = ""
+    dub: str = ""
+    _v2_result: Optional[OngoingResult] = field(default=None, repr=False, alias="_v2_result")
 
     def _extract(self, resp: str) -> "Anime":
         return Anime(**PageAnime(resp).parse(), **self._kwargs_http)
 
     @staticmethod
     def _is_valid_page(resp: Response) -> bool:
-        # hided, but API requests by anime_id MAYBE still works.
-        # example:
-        # https://animego.me/anime/ya-predpochitayu-zlodeyku-2413
         if resp.is_success:
             return True
-
         logger.warning(
             "%s returns status code [%s] content-length=%s",
             resp.url,
@@ -161,23 +219,42 @@ class Ongoing(BaseOngoing):
         return False
 
     def _create_anime(self) -> "Anime":
-        # skip extract metadata, and manual creates the object (API requests MAYBE still works)
         return Anime(
             title=self.title,
             thumbnail=self.thumbnail,
             description="",
             id=self.url.split("-")[-1],
-            raw_json={},  # type: ignore
+            raw_json={},
             **self._kwargs_http,
         )
 
     def get_anime(self) -> "Anime":
-        resp = self.http.get(Extractor.BASE_URL + self.url)
-        return self._extract(resp.text) if self._is_valid_page(resp) else self._create_anime()
+        v2 = SyncAnimeGo(client=self.http)
+        target = self._v2_result if self._v2_result is not None else self.url
+        v2_anime = v2.get_anime(target)
+        return Anime(
+            title=v2_anime.title,
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            description=v2_anime.description or "",
+            id=v2_anime.id,
+            raw_json=v2_anime.extra.get("raw_response", {}),
+            _v2_anime=v2_anime,
+            **self._kwargs_http,
+        )
 
     async def a_get_anime(self) -> "Anime":
-        resp = await self.http_async.get(Extractor.BASE_URL + self.url)
-        return self._extract(resp.text) if self._is_valid_page(resp) else self._create_anime()
+        v2 = AnimeGo(async_client=self.http_async)
+        target = self._v2_result if self._v2_result is not None else self.url
+        v2_anime = await v2.get_anime(target)
+        return Anime(
+            title=v2_anime.title,
+            thumbnail=v2_anime.thumbnail or self.thumbnail,
+            description=v2_anime.description or "",
+            id=v2_anime.id,
+            raw_json=v2_anime.extra.get("raw_response", {}),
+            _v2_anime=v2_anime,
+            **self._kwargs_http,
+        )
 
     def __str__(self):
         return f"{self.title} {self.episode} ({self.dub})"
@@ -186,9 +263,10 @@ class Ongoing(BaseOngoing):
 @define(kw_only=True)
 class Anime(BaseAnime):
     id: str
-    raw_json: ContentJson
+    raw_json: ContentJson = field(factory=dict)
+    _v2_anime: Optional[V2Anime] = field(default=None, repr=False, alias="_v2_anime")
 
-    def _extract_epidodes(self, result: PageEpisodeType):
+    def _extract_epidodes(self, result: PageEpisodeType) -> list["Episode"]:
         dubbers = result["dubbers"]
         if result["episodes"]:
             return [
@@ -197,7 +275,7 @@ class Anime(BaseAnime):
                     ordinal=data["num"],
                     dubbers=dubbers,
                     id=data["id"],
-                    videos=[],  # stub and cond for tests
+                    videos=[],
                     **self._kwargs_http,
                 )
                 for data in result["episodes"]
@@ -206,7 +284,7 @@ class Anime(BaseAnime):
             Episode(
                 title=self.title,
                 ordinal=1,
-                id=self.id,  # STUB
+                id=self.id,
                 dubbers=dubbers,
                 videos=result["videos"],
                 **self._kwargs_http,
@@ -214,61 +292,170 @@ class Anime(BaseAnime):
         ]
 
     def get_episodes(self) -> list["Episode"]:
-        result = PageEpisode.fetch(self.http, anime_id=self.id).parse()
-        return self._extract_epidodes(result)
+        v2 = SyncAnimeGo(client=self.http)
+        target: Any = self._v2_anime if self._v2_anime is not None else self.id
+        v2_episodes = v2.get_episodes(target)
+        return [
+            Episode(
+                title=ep.title,
+                ordinal=ep.ordinal,
+                dubbers=ep.extra.get("dubbers", {}),
+                id=ep.id,
+                videos=ep.extra.get("videos", []),
+                _v2_episode=ep,
+                **self._kwargs_http,
+            )
+            for ep in v2_episodes
+        ]
 
     async def a_get_episodes(self) -> list["Episode"]:
-        result = (await PageEpisode.async_fetch(self.http_async, anime_id=self.id)).parse()
-        return self._extract_epidodes(result)
+        v2 = AnimeGo(async_client=self.http_async)
+        target: Any = self._v2_anime if self._v2_anime is not None else self.id
+        v2_episodes = await v2.get_episodes(target)
+        return [
+            Episode(
+                title=ep.title,
+                ordinal=ep.ordinal,
+                dubbers=ep.extra.get("dubbers", {}),
+                id=ep.id,
+                videos=ep.extra.get("videos", []),
+                _v2_episode=ep,
+                **self._kwargs_http,
+            )
+            for ep in v2_episodes
+        ]
 
 
 @define(kw_only=True)
 class Episode(BaseEpisode):
-    dubbers: dict[str, str]
-    id: str  # episode id (for extract videos required)
-    videos: List[EpisodeVideosType]
+    dubbers: dict[str, str] = field(factory=dict)
+    id: str = ""
+    videos: List[EpisodeVideosType] = field(factory=list)
+    _v2_episode: Optional[V2Episode] = field(default=None, repr=False, alias="_v2_episode")
 
-    def get_sources(self):
-        # films
-        if self.videos:
-            sources = [
-                Source(
-                    title=self.dubbers.get(data["data_provide_dubbing"], "???"), url=data["player"], **self._kwargs_http
-                )
-                for data in self.videos
-            ]
-        else:
-            result = PageSource.fetch(self.http, episode_id=self.id).parse()
-            dubbers = result["dubbers"]
-            sources = [
-                Source(title=dubbers.get(data["data_provide_dubbing"], "???"), url=data["url"], **self._kwargs_http)
-                for data in result["videos"]
-            ]
-        return sources
+    def get_sources(self) -> list["Source"]:
+        v2 = SyncAnimeGo(client=self.http)
+        target = self._v2_episode
+        if target is None:
+            target = V2Episode(
+                id=self.id,
+                title=self.title,
+                ordinal=self.ordinal,
+                extra={"dubbers": self.dubbers, "videos": self.videos},
+            )
+        v2_sources = v2.get_sources(target)
+        return [
+            Source(
+                title=s.title,
+                url=s.url,
+                _v2_source=s,
+                **self._kwargs_http,
+            )
+            for s in v2_sources
+        ]
 
-    async def a_get_sources(self):
-        # films
-        if self.videos:
-            sources = [
-                Source(
-                    title=self.dubbers.get(data["data_provide_dubbing"], "???"), url=data["player"], **self._kwargs_http
-                )
-                for data in self.videos
-            ]
-        else:
-            result = (await PageSource.async_fetch(self.http_async, episode_id=self.id)).parse()
-            dubbers = result["dubbers"]
-            sources = [
-                Source(title=dubbers.get(data["data_provide_dubbing"], "???"), url=data["url"], **self._kwargs_http)
-                for data in result["videos"]
-            ]
-        return sources
+    async def a_get_sources(self) -> list["Source"]:
+        v2 = AnimeGo(async_client=self.http_async)
+        target = self._v2_episode
+        if target is None:
+            target = V2Episode(
+                id=self.id,
+                title=self.title,
+                ordinal=self.ordinal,
+                extra={"dubbers": self.dubbers, "videos": self.videos},
+            )
+        v2_sources = await v2.get_sources(target)
+        return [
+            Source(
+                title=s.title,
+                url=s.url,
+                _v2_source=s,
+                **self._kwargs_http,
+            )
+            for s in v2_sources
+        ]
 
 
 @define(kw_only=True)
 class Source(BaseSource):
-    pass
+    _v2_source: Optional[V2Source] = field(default=None, repr=False, alias="_v2_source")
 
+    def get_videos(
+        self,
+        *,
+        headers: dict | None = None,
+        cookies: dict | None = None,
+        timeout: float | None = None,
+    ) -> list[Video]:
+        target = self._v2_source
+        if target is None:
+            cookies_dict: dict[str, str] = {}
+            if hasattr(self.http, "cookies"):
+                cookies_dict = dict(self.http.cookies)
+            context = {
+                "referer": "https://animego.me/",
+                "cookies": cookies_dict,
+                "headers": {"referer": "https://animego.me/"},
+            }
+            target = V2Source(
+                id="legacy_animego",
+                title=self.title,
+                url=self.url,
+                episode_id=None,
+                context=cast(SourceContext, context),
+                extra={},
+            )
+        v2 = SyncAnimeGo(client=self.http)
+        try:
+            media = v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
+            if media.streams:
+                return [
+                    Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
+                    for s in media.streams
+                ]
+        except Exception:
+            pass
+        return list(super().get_videos(headers=headers, cookies=cookies, timeout=timeout))
+
+    async def a_get_videos(
+        self,
+        *,
+        headers: dict | None = None,
+        cookies: dict | None = None,
+        timeout: float | None = None,
+    ) -> list[Video]:
+        target = self._v2_source
+        if target is None:
+            cookies_dict: dict[str, str] = {}
+            if hasattr(self.http_async, "cookies"):
+                cookies_dict = dict(self.http_async.cookies)
+            context = {
+                "referer": "https://animego.me/",
+                "cookies": cookies_dict,
+                "headers": {"referer": "https://animego.me/"},
+            }
+            target = V2Source(
+                id="legacy_animego",
+                title=self.title,
+                url=self.url,
+                episode_id=None,
+                context=cast(SourceContext, context),
+                extra={},
+            )
+        v2 = AnimeGo(async_client=self.http_async)
+        try:
+            media = await v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
+            if media.streams:
+                return [
+                    Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
+                    for s in media.streams
+                ]
+        except Exception:
+            pass
+        return list(await super().a_get_videos(headers=headers, cookies=cookies, timeout=timeout))
+
+
+__all__ = ["Extractor", "Search", "Ongoing", "Anime", "Episode", "Source"]
 
 if __name__ == "__main__":
     from anicli_api.tools import cli

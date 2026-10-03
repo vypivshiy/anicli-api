@@ -307,6 +307,13 @@ class _AnimeGoTemplate:
             "headers": {"referer": referer},
         }
 
+        def _sort_key(s: Source) -> int:
+            try:
+                default_registry.resolve(s.url)
+                return 0
+            except Exception:
+                return 1
+
         # Check film case where videos are already attached to Episode
         if isinstance(target, Episode) and target.extra.get("videos"):
             dubbers = target.extra.get("dubbers", {})
@@ -329,6 +336,7 @@ class _AnimeGoTemplate:
                         _client=self,
                     )
                 )
+            film_sources.sort(key=_sort_key)
             return film_sources
 
         episode_id = target.id if isinstance(target, Episode) else str(target)
@@ -364,39 +372,58 @@ class _AnimeGoTemplate:
                     _client=self,
                 )
             )
+        sources.sort(key=_sort_key)
         return sources
 
     @transfunction
-    def get_media(self: Any, target: Union[Source, str]) -> Media:
+    def get_media(
+        self: Any,
+        target: Union[Source, str],
+        *,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Media:
         if isinstance(target, Source):
             url = target.url
-            context = target.context
+            context = dict(target.context)
         else:
             url = target
-            cookies: dict[str, str] = {}
+            base_cookies: dict[str, str] = {}
             if hasattr(self._session, "client") and hasattr(self._session.client, "cookies"):
-                cookies = dict(self._session.client.cookies)
+                base_cookies = dict(self._session.client.cookies)
             referer = "https://animego.me/"
             context = {
                 "referer": referer,
-                "cookies": cookies,
+                "cookies": base_cookies,
                 "headers": {"referer": referer},
             }
+
+        call_kwargs: dict[str, Any] = dict(kwargs)
+        if headers is not None:
+            call_kwargs["headers"] = headers
+        if cookies is not None:
+            call_kwargs["cookies"] = cookies
+        if timeout is not None:
+            call_kwargs["timeout"] = timeout
 
         with sync_context:
             media = default_registry.extract(
                 url,
-                context=context,
+                context=cast(SourceContext, context),
                 session=self._session,
                 proxy=self._proxy,
+                **call_kwargs,
             )
         with async_context:
             media = await_it(
                 default_registry.async_extract(
                     url,
-                    context=context,
+                    context=cast(SourceContext, context),
                     async_session=self._session,
                     proxy=self._proxy,
+                    **call_kwargs,
                 )
             )
         return media
