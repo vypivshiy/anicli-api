@@ -58,8 +58,15 @@ from anicli_api.v2.player import (
 from anicli_api.v2.source import (
     AnimeGo,
     AnimeVost,
+    BaseProvider,
+    ProviderRegistry,
+    SupportsOngoing,
+    SupportsShikimori,
     SyncAnimeGo,
     SyncAnimeVost,
+    get_provider,
+    list_providers,
+    provider_registry,
 )
 from anicli_api.v2.typing import (
     AnimeExtra,
@@ -115,7 +122,14 @@ __all__ = [
     "extract",
     "async_extract",
     "a_extract",
-    # Sources
+    # Sources / Providers
+    "BaseProvider",
+    "SupportsOngoing",
+    "SupportsShikimori",
+    "ProviderRegistry",
+    "provider_registry",
+    "get_provider",
+    "list_providers",
     "AnimeGo",
     "SyncAnimeGo",
     "AnimeVost",

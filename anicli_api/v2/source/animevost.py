@@ -1,55 +1,111 @@
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any, List, Optional, Union, cast
+from typing import Any, Optional, Union
 
 import httpx
-from transfunctions import async_context, await_it, sync_context, transfunction
 
-from anicli_api.source.parsers.animevost_parser import (
-    AnimeVostAPI,
-    AnimeVostAPIErr200Error,
-    AnimeVostAPIErr404,
-    PlaylistResponseJson,
-    SearchResponseJson,
-    TransportErr,
-)
-from anicli_api.v2.client import AsyncClient, Client
-from anicli_api.v2.exceptions import ContentNotFoundError, SourceError, UnsupportedFeatureError
-from anicli_api.v2.models import (
-    Anime,
-    Episode,
-    Media,
-    MediaStream,
-    OngoingResult,
-    SearchResult,
-    Source,
-)
-from anicli_api.v2.typing import AnimeExtra
+from anicli_api.source.parsers.animevost_parser import AnimeVostAPI
+from anicli_api.v2.exceptions import ContentNotFoundError
+from anicli_api.v2.models import Anime, Episode, OngoingResult, SearchResult, Source
+from anicli_api.v2.source.base import BaseProvider, SupportsOngoing
+from anicli_api.v2.source.registry import provider_registry
 
 
-class _BaseAnimeVost:
-    """Common helper methods shared between sync and async AnimeVost extractors."""
+@provider_registry.register(name="animevost")
+class AnimeVost(BaseProvider, SupportsOngoing):
+    """Asynchronous provider for AnimeVost REST API."""
 
-    def _extract_id(self, target: Union[Anime, SearchResult, OngoingResult, str, int, dict[str, Any]]) -> int:
-        if isinstance(target, (Anime, SearchResult, OngoingResult)):
-            return int(target.id)
-        if isinstance(target, dict) and "id" in target:
-            return int(target["id"])
-        if isinstance(target, int):
-            return target
-        if isinstance(target, str):
-            target_str = target.strip()
-            if target_str.isdigit():
-                return int(target_str)
-            match = re.search(r"(\d+)", target_str)
-            if match:
-                return int(match.group(1))
-            raise ValueError(f"Could not extract anime ID from: {target!r}")
-        raise TypeError(f"Unsupported target type for ID extraction: {type(target)!r}")
+    name: str = "animevost"
+    title: str = "AnimeVost"
+    BASE_URL: str = "https://api.animevost.org/v1/"
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient | None = None,
+        *,
+        client: httpx.AsyncClient | None = None,
+        **kwargs: Any,
+    ) -> None:
+        async_client = http or client
+        self._owns_http = async_client is None
+        if async_client is None:
+            async_client = httpx.AsyncClient(**kwargs)
+        super().__init__(http=async_client)
+
+    @property
+    def session(self) -> httpx.AsyncClient:
+        return self.http
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        return self.http
+
+    async def aclose(self) -> None:
+        if self._owns_http and not self.http.is_closed:
+            await self.http.aclose()
+
+    async def __aenter__(self) -> AnimeVost:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        await self.aclose()
+
+    async def search(self, query: str, page: int = 1) -> list[SearchResult]:
+        raw = await AnimeVostAPI.async_search(self.http, query=query)
+        try:
+            data_dict = self.unwrap(raw)
+        except ContentNotFoundError:
+            return []
+
+        if not isinstance(data_dict, dict):
+            return []
+
+        items = data_dict.get("data", [])
+        results: list[SearchResult] = []
+        for item in items:
+            item_id = str(item["id"])
+            results.append(
+                SearchResult(
+                    id=item_id,
+                    title=item["title"],
+                    url=f"https://animevost.org/tip/tv/{item_id}-anime.html",
+                    thumbnail=item.get("urlImagePreview"),
+                    description=item.get("description"),
+                    extra=dict(item),
+                )
+            )
+        return results
+
+    async def ongoing(self, page: int = 1, quantity: int = 30) -> list[OngoingResult]:
+        raw = await AnimeVostAPI.async_last(self.http, page=page, quantity=quantity)
+        try:
+            data_dict = self.unwrap(raw)
+        except ContentNotFoundError:
+            return []
+
+        if not isinstance(data_dict, dict):
+            return []
+
+        items = data_dict.get("data", [])
+        results: list[OngoingResult] = []
+        for item in items:
+            item_id = str(item["id"])
+            results.append(
+                OngoingResult(
+                    id=item_id,
+                    title=item["title"],
+                    url=f"https://animevost.org/tip/tv/{item_id}-anime.html",
+                    thumbnail=item.get("urlImagePreview"),
+                    description=item.get("description"),
+                    extra=dict(item),
+                )
+            )
+        return results
 
     def _item_to_anime(
-        self: Any,
+        self,
         target_id: str,
         title: str,
         url: str,
@@ -66,7 +122,7 @@ class _BaseAnimeVost:
         votes_val = raw_data.get("votes")
         votes_int = int(votes_val) if votes_val is not None else 0
 
-        extra: AnimeExtra = {
+        extra = {
             "raw_response": raw_data,
             "genres": genres,
             "year": str(raw_data.get("year", "")),
@@ -75,7 +131,7 @@ class _BaseAnimeVost:
             "director": str(raw_data.get("director", "")),
             "series": str(raw_data.get("series", "")),
             "type": str(raw_data.get("type", "")),
-            "extra": raw_data,
+            **raw_data,
         }
         return Anime(
             id=target_id,
@@ -85,111 +141,23 @@ class _BaseAnimeVost:
             description=description,
             genres=genres,
             extra=extra,
-            _client=self,
         )
 
-
-class _AnimeVostTemplate(_BaseAnimeVost):
-    """Template implementing core extraction logic using transfunctions."""
-
-    @transfunction
-    def search(self: Any, query: str) -> list[SearchResult]:
-        with sync_context:
-            result = AnimeVostAPI.search(self.http, query=query)
-        with async_context:
-            result = await_it(AnimeVostAPI.async_search(self.http, query=query))
-
-        if isinstance(result, TransportErr):
-            raise SourceError(f"Transport error during search: {result.cause}", source="animevost")
-        if isinstance(result, AnimeVostAPIErr404):
-            return []
-        if isinstance(result, AnimeVostAPIErr200Error):
-            err_msg = str(result.value.get("error", ""))
-            if "не найдено" in err_msg.lower() or "not found" in err_msg.lower():
-                return []
-            raise SourceError(f"API error during search: {err_msg}", source="animevost", status_code=200)
-        if not result.is_ok:
-            return []
-
-        data = cast(SearchResponseJson, result.value).get("data", [])
-        results: list[SearchResult] = []
-        for item in data:
-            item_id = str(item["id"])
-            results.append(
-                SearchResult(
-                    id=item_id,
-                    title=item["title"],
-                    url=f"https://animevost.org/tip/tv/{item_id}-anime.html",
-                    thumbnail=item.get("urlImagePreview"),
-                    description=item.get("description"),
-                    extra=dict(item),
-                    _client=self,
-                )
-            )
-        return results
-
-    @transfunction
-    def ongoing(self: Any, page: int = 1, quantity: int = 30) -> list[OngoingResult]:
-        with sync_context:
-            result = AnimeVostAPI.last(self.http, page=page, quantity=quantity)
-        with async_context:
-            result = await_it(AnimeVostAPI.async_last(self.http, page=page, quantity=quantity))
-
-        if isinstance(result, TransportErr):
-            raise SourceError(f"Transport error during ongoing: {result.cause}", source="animevost")
-        if isinstance(result, AnimeVostAPIErr404):
-            return []
-        if isinstance(result, AnimeVostAPIErr200Error):
-            err_msg = str(result.value.get("error", ""))
-            if "не найдено" in err_msg.lower() or "not found" in err_msg.lower():
-                return []
-            raise SourceError(f"API error during ongoing: {err_msg}", source="animevost", status_code=200)
-        if not result.is_ok:
-            return []
-
-        data = cast(SearchResponseJson, result.value).get("data", [])
-        results: list[OngoingResult] = []
-        for item in data:
-            item_id = str(item["id"])
-            results.append(
-                OngoingResult(
-                    id=item_id,
-                    title=item["title"],
-                    url=f"https://animevost.org/tip/tv/{item_id}-anime.html",
-                    thumbnail=item.get("urlImagePreview"),
-                    description=item.get("description"),
-                    extra=dict(item),
-                    _client=self,
-                )
-            )
-        return results
-
-    @transfunction
-    def get_anime(self: Any, target: Union[SearchResult, OngoingResult, str, int]) -> Anime:
+    async def get_anime(
+        self,
+        target: Union[SearchResult, OngoingResult, Anime, dict[str, Any], str, int],
+    ) -> Anime:
         if isinstance(target, Anime):
-            if target._client is self:
-                return target
-            data = target.to_dict()
-            return Anime(
-                id=data["id"],
-                title=data["title"],
-                url=data["url"],
-                thumbnail=data.get("thumbnail"),
-                description=data.get("description"),
-                genres=list(data.get("genres", [])),
-                extra=cast(AnimeExtra, dict(data.get("extra", {}))),
-                _client=self,
-            )
+            return target
 
         if isinstance(target, (SearchResult, OngoingResult)):
-            raw_data = target.extra
             return self._item_to_anime(
                 target_id=target.id,
                 title=target.title,
                 url=target.url,
                 thumbnail=target.thumbnail,
                 description=target.description,
-                raw_data=raw_data,
+                raw_data=target.extra,
             )
 
         if isinstance(target, dict) and "title" in target:
@@ -203,75 +171,34 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                 raw_data=target,
             )
 
-        # Check if target is a string query rather than an ID
-        is_query = False
         if isinstance(target, str):
             target_clean = target.strip()
             if not target_clean.isdigit() and not re.search(r"\d+", target_clean):
-                is_query = True
+                search_results = await self.search(target_clean)
+                if not search_results:
+                    raise ContentNotFoundError(f"Anime not found for query: {target!r}")
+                return await self.get_anime(search_results[0])
 
-        if is_query and isinstance(target, str):
-            with sync_context:
-                search_res = AnimeVostAPI.search(self.http, query=target)
-            with async_context:
-                search_res = await_it(AnimeVostAPI.async_search(self.http, query=target))
-
-            if not search_res.is_ok or not search_res.value.get("data"):
-                raise ContentNotFoundError(f"Anime not found for query: {target!r}")
-            item = search_res.value["data"][0]
-            item_id = str(item["id"])
-            return self._item_to_anime(
-                target_id=item_id,
-                title=item["title"],
-                url=f"https://animevost.org/tip/tv/{item_id}-anime.html",
-                thumbnail=item.get("urlImagePreview"),
-                description=item.get("description"),
-                raw_data=dict(item),
-            )
-
-        anime_id = self._extract_id(target)
-        with sync_context:
-            result = AnimeVostAPI.playlist(self.http, id=anime_id)
-        with async_context:
-            result = await_it(AnimeVostAPI.async_playlist(self.http, id=anime_id))
-
-        if isinstance(result, AnimeVostAPIErr404):
-            raise ContentNotFoundError(f"Anime with id {anime_id} not found", status_code=404)
-        if isinstance(result, TransportErr):
-            raise SourceError(f"Transport error fetching anime {anime_id}: {result.cause}", source="animevost")
-        if not result.is_ok:
-            raise ContentNotFoundError(f"Anime with id {anime_id} not found")
+        anime_id = int(self.extract_id(target))
+        raw_playlist = await AnimeVostAPI.async_playlist(self.http, id=anime_id)
+        playlist = self.unwrap(raw_playlist)
 
         return Anime(
             id=str(anime_id),
             title=f"Anime {anime_id}",
             url=f"https://animevost.org/tip/tv/{anime_id}-anime.html",
             genres=[],
-            extra={"raw_response": result.value},
-            _client=self,
+            extra={"raw_response": playlist},
         )
 
-    @transfunction
-    def get_episodes(self: Any, target: Union[Anime, SearchResult, OngoingResult, str, int]) -> list[Episode]:
-        anime_id = self._extract_id(target)
-        with sync_context:
-            result = AnimeVostAPI.playlist(self.http, id=anime_id)
-        with async_context:
-            result = await_it(AnimeVostAPI.async_playlist(self.http, id=anime_id))
+    async def get_episodes(
+        self,
+        target: Union[Anime, SearchResult, OngoingResult, str, int],
+    ) -> list[Episode]:
+        anime_id = int(self.extract_id(target))
+        raw = await AnimeVostAPI.async_playlist(self.http, id=anime_id)
+        playlist_items = self.unwrap(raw)
 
-        if isinstance(result, AnimeVostAPIErr404):
-            raise ContentNotFoundError(f"Playlist for anime {anime_id} not found", status_code=404)
-        if isinstance(result, TransportErr):
-            raise SourceError(f"Transport error fetching playlist: {result.cause}", source="animevost")
-        if isinstance(result, AnimeVostAPIErr200Error):
-            err_msg = str(result.value.get("error", ""))
-            if "не найдено" in err_msg.lower() or "not found" in err_msg.lower():
-                raise ContentNotFoundError(f"Playlist for anime {anime_id} not found: {err_msg}")
-            raise SourceError(f"API error fetching playlist: {err_msg}", source="animevost", status_code=200)
-        if not result.is_ok:
-            raise SourceError("Failed to fetch playlist", source="animevost")
-
-        playlist_items = cast(List[PlaylistResponseJson], result.value)
         episodes: list[Episode] = []
         for i, item in enumerate(playlist_items, 1):
             episodes.append(
@@ -286,13 +213,11 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                         "hd": item["hd"],
                         "preview": item.get("preview", ""),
                     },
-                    _client=self,
                 )
             )
         return episodes
 
-    @transfunction
-    def get_sources(self: Any, target: Union[Episode, str, int]) -> list[Source]:
+    async def get_sources(self, target: Union[Episode, str, int]) -> list[Source]:
         if isinstance(target, Episode):
             std = target.extra.get("std", "")
             hd = target.extra.get("hd", "")
@@ -305,7 +230,6 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                     episode_id=target.id,
                     context={},
                     extra={"std": std, "hd": hd, "preview": preview},
-                    _client=self,
                 )
             ]
 
@@ -319,7 +243,6 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                     episode_id=None,
                     context={},
                     extra={"std": target_str},
-                    _client=self,
                 )
             ]
 
@@ -339,14 +262,8 @@ class _AnimeVostTemplate(_BaseAnimeVost):
             source_ep_id = f"{anime_id}_1"
 
         if anime_id is not None:
-            with sync_context:
-                result = AnimeVostAPI.playlist(self.http, id=anime_id)
-            with async_context:
-                result = await_it(AnimeVostAPI.async_playlist(self.http, id=anime_id))
-
-            if isinstance(result, AnimeVostAPIErr404) or not result.is_ok:
-                raise ContentNotFoundError(f"Playlist for anime {anime_id} not found")
-            items = cast(List[PlaylistResponseJson], result.value)
+            raw = await AnimeVostAPI.async_playlist(self.http, id=anime_id)
+            items = self.unwrap(raw)
             if 1 <= ordinal <= len(items):
                 item = items[ordinal - 1]
                 return [
@@ -357,103 +274,21 @@ class _AnimeVostTemplate(_BaseAnimeVost):
                         episode_id=source_ep_id,
                         context={},
                         extra={"std": item["std"], "hd": item["hd"], "preview": item.get("preview", "")},
-                        _client=self,
                     )
                 ]
             raise ContentNotFoundError(f"Episode {ordinal} out of range (total {len(items)})")
 
         raise ValueError(f"Invalid target for get_sources: {target!r}")
 
-    @transfunction
-    def get_media(
-        self: Any,
-        target: Union[Source, str],
-        *,
-        headers: Optional[dict[str, str]] = None,
-        cookies: Optional[dict[str, str]] = None,
-        timeout: Optional[float] = None,
-    ) -> Media:
-        if isinstance(target, Source):
-            std_url = target.extra.get("std") or target.url
-            hd_url = target.extra.get("hd")
-            req_headers = dict(target.context.get("headers", {}))
-        elif isinstance(target, str):
-            std_url = target
-            hd_url = None
-            req_headers = {}
-        else:
-            raise ValueError(f"Invalid target for get_media: {target!r}")
 
-        if headers:
-            req_headers.update(headers)
+class SyncAnimeVost:
+    """Synchronous adapter for AnimeVost provider (for backward compatibility)."""
 
-        req_kwargs: dict[str, Any] = {
-            "timeout": timeout if timeout is not None else 5.0,
-        }
-        if req_headers:
-            req_kwargs["headers"] = req_headers
-        if cookies is not None:
-            req_kwargs["cookies"] = cookies
-
-        streams: list[MediaStream] = []
-        if std_url and std_url != "https://api.animevost.org":
-            quality = 720 if "720" in std_url else 480
-            streams.append(
-                MediaStream(
-                    url=std_url,
-                    quality=quality,
-                    format="mp4",
-                    headers=req_headers,
-                )
-            )
-
-        has_hd = False
-        if hd_url:
-            with sync_context:
-                has_hd = False
-                try:
-                    resp = self.http.head(hd_url, follow_redirects=True, **req_kwargs)
-                    if resp.is_success:
-                        has_hd = True
-                except Exception:
-                    pass
-            with async_context:
-                has_hd = False
-                try:
-                    resp = await_it(self.http.head(hd_url, follow_redirects=True, **req_kwargs))
-                    if resp.is_success:
-                        has_hd = True
-                except Exception:
-                    pass
-
-        if hd_url and has_hd:
-            streams.append(
-                MediaStream(
-                    url=hd_url,
-                    quality=720,
-                    format="mp4",
-                    headers=req_headers,
-                )
-            )
-
-        return Media(streams=streams, headers=req_headers)
-
-    @transfunction
-    def get_by_shikimori_id(self: Any, id: Union[int, str]) -> Anime:
-        with sync_context:
-            raise UnsupportedFeatureError("AnimeVost does not support Shikimori resolution.")
-        with async_context:
-            raise UnsupportedFeatureError("AnimeVost does not support Shikimori resolution.")
-
-
-class SyncAnimeVost(_BaseAnimeVost):
-    """Synchronous AnimeVost API client."""
-
-    CAN_RESOLVE_SHIKIMORI: bool = False
-    supports_shikimori: bool = False
     name: str = "animevost"
     title: str = "AnimeVost"
-    BASE_URL = "https://api.animevost.org/v1/"
+    BASE_URL: str = "https://api.animevost.org/v1/"
+    supports_shikimori: bool = False
+    supports_ongoing: bool = True
 
     def __init__(
         self,
@@ -465,13 +300,9 @@ class SyncAnimeVost(_BaseAnimeVost):
         timeout: float | httpx.Timeout | None = None,
         **kwargs: Any,
     ) -> None:
-        self._owns_client = client is None and session is None
-        if client is not None:
-            self.http = client
-        elif session is not None:
-            self.http = getattr(session, "client", session)
-        else:
-            self.http = Client(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+        self.http = client or session or httpx.Client(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+        self._async_client = httpx.AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+        self._provider = AnimeVost(http=self._async_client)
 
     @property
     def session(self) -> httpx.Client:
@@ -482,8 +313,16 @@ class SyncAnimeVost(_BaseAnimeVost):
         return self.http
 
     def close(self) -> None:
-        if self._owns_client and hasattr(self.http, "close") and not getattr(self.http, "is_closed", False):
-            self.http.close()
+        try:
+            if hasattr(self.http, "close") and not getattr(self.http, "is_closed", False):
+                self.http.close()
+        except Exception:
+            pass
+        try:
+            if hasattr(self._async_client, "aclose") and not getattr(self._async_client, "is_closed", False):
+                asyncio.run(self._async_client.aclose())
+        except Exception:
+            pass
 
     def __enter__(self) -> SyncAnimeVost:
         return self
@@ -491,80 +330,23 @@ class SyncAnimeVost(_BaseAnimeVost):
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.close()
 
-    search = _AnimeVostTemplate.search.get_usual_function()
-    ongoing = _AnimeVostTemplate.ongoing.get_usual_function()
-    get_anime = _AnimeVostTemplate.get_anime.get_usual_function()
-    get_episodes = _AnimeVostTemplate.get_episodes.get_usual_function()
-    get_sources = _AnimeVostTemplate.get_sources.get_usual_function()
-    get_media = _AnimeVostTemplate.get_media.get_usual_function()
-    get_by_shikimori_id = _AnimeVostTemplate.get_by_shikimori_id.get_usual_function()
+    def search(self, query: str, page: int = 1) -> list[SearchResult]:
+        return asyncio.run(self._provider.search(query, page=page))
+
+    def ongoing(self, page: int = 1, quantity: int = 30) -> list[OngoingResult]:
+        return asyncio.run(self._provider.ongoing(page=page, quantity=quantity))
+
+    def get_anime(self, target: Any) -> Anime:
+        return asyncio.run(self._provider.get_anime(target))
+
+    def get_episodes(self, target: Any) -> list[Episode]:
+        return asyncio.run(self._provider.get_episodes(target))
+
+    def get_sources(self, target: Any) -> list[Source]:
+        return asyncio.run(self._provider.get_sources(target))
 
 
-class AnimeVost(_BaseAnimeVost):
-    """Asynchronous AnimeVost API client."""
-
-    CAN_RESOLVE_SHIKIMORI: bool = False
-    supports_shikimori: bool = False
-    name: str = "animevost"
-    title: str = "AnimeVost"
-    BASE_URL = "https://api.animevost.org/v1/"
-
-    def __init__(
-        self,
-        session: Any = None,
-        *,
-        client: httpx.AsyncClient | None = None,
-        async_client: httpx.AsyncClient | None = None,
-        headers: dict[str, str] | None = None,
-        proxy: str | None = None,
-        timeout: float | httpx.Timeout | None = None,
-        async_session: Any = None,
-        **kwargs: Any,
-    ) -> None:
-        raw_client = client or async_client
-        raw_session = async_session or session
-        self._owns_client = raw_client is None and raw_session is None
-        if raw_client is not None:
-            self.http = raw_client
-        elif raw_session is not None:
-            self.http = getattr(raw_session, "client", raw_session)
-        else:
-            self.http = AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
-
-    @property
-    def session(self) -> httpx.AsyncClient:
-        return self.http
-
-    @property
-    def client(self) -> httpx.AsyncClient:
-        return self.http
-
-    async def aclose(self) -> None:
-        if self._owns_client and hasattr(self.http, "aclose") and not getattr(self.http, "is_closed", False):
-            await self.http.aclose()
-
-    async def __aenter__(self) -> AnimeVost:
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        await self.aclose()
-
-    search = _AnimeVostTemplate.search.get_async_function()
-    ongoing = _AnimeVostTemplate.ongoing.get_async_function()
-    get_anime = _AnimeVostTemplate.get_anime.get_async_function()
-    get_episodes = _AnimeVostTemplate.get_episodes.get_async_function()
-    get_sources = _AnimeVostTemplate.get_sources.get_async_function()
-    get_media = _AnimeVostTemplate.get_media.get_async_function()
-    get_by_shikimori_id = _AnimeVostTemplate.get_by_shikimori_id.get_async_function()
-
-    # Convenience async aliases
-    a_search = search
-    a_ongoing = ongoing
-    a_get_anime = get_anime
-    a_get_episodes = get_episodes
-    a_get_sources = get_sources
-    a_get_media = get_media
-    a_get_by_shikimori_id = get_by_shikimori_id
-
-
-__all__ = ["AnimeVost", "SyncAnimeVost"]
+__all__ = [
+    "AnimeVost",
+    "SyncAnimeVost",
+]
