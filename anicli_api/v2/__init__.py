@@ -3,11 +3,15 @@ from anicli_api.v2.client import (
     AsyncClientSession,
     BaseAsyncHTTPClient,
     BaseHTTPClient,
+    BoundProvider,
     Client,
     ClientSession,
+    SyncBoundProvider,
+    SyncClient,
     create_async_client,
     create_client,
 )
+from anicli_api.v2.runner import BackgroundRunner
 from anicli_api.v2.exceptions import (
     AnicliError,
     ContentNotFoundError,
@@ -108,7 +112,13 @@ __all__ = [
     "MediaExtra",
     "SourceContext",
     "AnimeExtra",
-    # Client
+    # Client & Runner
+    "Client",
+    "AsyncClient",
+    "SyncClient",
+    "BoundProvider",
+    "SyncBoundProvider",
+    "BackgroundRunner",
     "ClientSession",
     "AsyncClientSession",
     "BaseHTTPClient",

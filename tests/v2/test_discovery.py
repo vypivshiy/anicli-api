@@ -145,6 +145,11 @@ def test_re_exports_in_v2_package() -> None:
     assert v2.get_source_metadata is get_source_metadata
     assert v2.list_sources is list_sources
     assert v2.SourceNotFoundError is SourceNotFoundError
+    assert v2.Client is not None
+    assert v2.SyncClient is not None
+    assert v2.BoundProvider is not None
+    assert v2.SyncBoundProvider is not None
+    assert v2.BackgroundRunner is not None
 
     for item in [
         "SourceMetadata",
@@ -154,6 +159,11 @@ def test_re_exports_in_v2_package() -> None:
         "get_source_metadata",
         "list_sources",
         "SourceNotFoundError",
+        "Client",
+        "SyncClient",
+        "BoundProvider",
+        "SyncBoundProvider",
+        "BackgroundRunner",
     ]:
         assert item in v2.__all__
 
