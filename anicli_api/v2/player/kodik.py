@@ -6,6 +6,8 @@ from base64 import b64decode
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
+from transfunctions import async_context, await_it, sync_context, transfunction
+
 from anicli_api.player.parsers.kodik_parser import PageMainKodikMin
 from anicli_api.v2.exceptions import (
     ContentNotFoundError,
@@ -195,11 +197,12 @@ class Kodik(BasePlayer):
             extra={},
         )
 
-    def _extract(
-        self,
+    @transfunction
+    def _extract_impl(
+        self: Any,
         url: str,
         *,
-        context: SourceContext | None = None,
+        context: Optional[SourceContext] = None,
         **kwargs: Any,
     ) -> Media:
         url = self.normalize_url(url)
@@ -211,7 +214,10 @@ class Kodik(BasePlayer):
         if "timeout" in kwargs and kwargs["timeout"] is not None:
             req_kwargs["timeout"] = kwargs["timeout"]
 
-        resp = self.session.get(url, headers=page_headers, cookies=cookies, **req_kwargs)
+        with sync_context:
+            resp = self.session.get(url, headers=page_headers, cookies=cookies, **req_kwargs)
+        with async_context:
+            resp = await_it(self.async_session.get(url, headers=page_headers, cookies=cookies, **req_kwargs))
         self._check_page_errors(resp, url)
 
         try:
@@ -225,12 +231,22 @@ class Kodik(BasePlayer):
         player_js_path = page["player_js_path"]
 
         if not self._CACHED_API_PATH:
-            resp_js = self.session.get(
-                f"https://{netloc}{player_js_path}",
-                headers=page_headers,
-                cookies=cookies,
-                **req_kwargs,
-            )
+            with sync_context:
+                resp_js = self.session.get(
+                    f"https://{netloc}{player_js_path}",
+                    headers=page_headers,
+                    cookies=cookies,
+                    **req_kwargs,
+                )
+            with async_context:
+                resp_js = await_it(
+                    self.async_session.get(
+                        f"https://{netloc}{player_js_path}",
+                        headers=page_headers,
+                        cookies=cookies,
+                        **req_kwargs,
+                    )
+                )
             self._update_api_path(resp_js.text)
 
         api_url = f"https://{netloc}{self._CACHED_API_PATH}"
@@ -239,25 +255,7 @@ class Kodik(BasePlayer):
             "referer": url,
             "accept": "application/json, text/javascript, */*; q=0.01",
         }
-        resp_api = self.session.post(
-            api_url,
-            data=api_payload,
-            headers=api_headers,
-            cookies=cookies,
-            **req_kwargs,
-        )
-
-        self._check_cache_manifest_error(resp_api, url)
-
-        if not resp_api.is_success:
-            resp_js = self.session.get(
-                f"https://{netloc}{player_js_path}",
-                headers=page_headers,
-                cookies=cookies,
-                **req_kwargs,
-            )
-            self._update_api_path(resp_js.text)
-            api_url = f"https://{netloc}{self._CACHED_API_PATH}"
+        with sync_context:
             resp_api = self.session.post(
                 api_url,
                 data=api_payload,
@@ -265,83 +263,62 @@ class Kodik(BasePlayer):
                 cookies=cookies,
                 **req_kwargs,
             )
-
-        self._check_api_errors(resp_api, url)
-        return self._build_media(resp_api, netloc)
-
-    async def _async_extract(
-        self,
-        url: str,
-        *,
-        context: SourceContext | None = None,
-        **kwargs: Any,
-    ) -> Media:
-        url = self.normalize_url(url)
-        if not self.matches_url(url):
-            raise PlayerError(f"Invalid URL for Kodik player: {url}", url=url, player="kodik")
-
-        page_headers, cookies = self._build_page_request(context, kwargs)
-        req_kwargs: dict[str, Any] = {}
-        if "timeout" in kwargs and kwargs["timeout"] is not None:
-            req_kwargs["timeout"] = kwargs["timeout"]
-
-        resp = await self.async_session.get(url, headers=page_headers, cookies=cookies, **req_kwargs)
-        self._check_page_errors(resp, url)
-
-        try:
-            page = PageMainKodikMin(resp.text).parse()
-        except Exception as exc:
-            raise ParseError(f"Failed to parse Kodik embed page {url}: {exc}", url=url) from exc
-
-        api_payload = dict(page["api_payload"])
-        api_payload.update(self.API_CONSTS_PAYLOAD)
-        netloc = urlsplit(url).netloc
-        player_js_path = page["player_js_path"]
-
-        if not self._CACHED_API_PATH:
-            resp_js = await self.async_session.get(
-                f"https://{netloc}{player_js_path}",
-                headers=page_headers,
-                cookies=cookies,
-                **req_kwargs,
+        with async_context:
+            resp_api = await_it(
+                self.async_session.post(
+                    api_url,
+                    data=api_payload,
+                    headers=api_headers,
+                    cookies=cookies,
+                    **req_kwargs,
+                )
             )
-            self._update_api_path(resp_js.text)
-
-        api_url = f"https://{netloc}{self._CACHED_API_PATH}"
-        api_headers = {
-            "origin": f"https://{netloc}",
-            "referer": url,
-            "accept": "application/json, text/javascript, */*; q=0.01",
-        }
-        resp_api = await self.async_session.post(
-            api_url,
-            data=api_payload,
-            headers=api_headers,
-            cookies=cookies,
-            **req_kwargs,
-        )
 
         self._check_cache_manifest_error(resp_api, url)
 
         if not resp_api.is_success:
-            resp_js = await self.async_session.get(
-                f"https://{netloc}{player_js_path}",
-                headers=page_headers,
-                cookies=cookies,
-                **req_kwargs,
-            )
+            with sync_context:
+                resp_js = self.session.get(
+                    f"https://{netloc}{player_js_path}",
+                    headers=page_headers,
+                    cookies=cookies,
+                    **req_kwargs,
+                )
+            with async_context:
+                resp_js = await_it(
+                    self.async_session.get(
+                        f"https://{netloc}{player_js_path}",
+                        headers=page_headers,
+                        cookies=cookies,
+                        **req_kwargs,
+                    )
+                )
             self._update_api_path(resp_js.text)
             api_url = f"https://{netloc}{self._CACHED_API_PATH}"
-            resp_api = await self.async_session.post(
-                api_url,
-                data=api_payload,
-                headers=api_headers,
-                cookies=cookies,
-                **req_kwargs,
-            )
+            with sync_context:
+                resp_api = self.session.post(
+                    api_url,
+                    data=api_payload,
+                    headers=api_headers,
+                    cookies=cookies,
+                    **req_kwargs,
+                )
+            with async_context:
+                resp_api = await_it(
+                    self.async_session.post(
+                        api_url,
+                        data=api_payload,
+                        headers=api_headers,
+                        cookies=cookies,
+                        **req_kwargs,
+                    )
+                )
 
         self._check_api_errors(resp_api, url)
         return self._build_media(resp_api, netloc)
+
+    _extract = _extract_impl.get_usual_function()
+    _async_extract = _extract_impl.get_async_function()
 
 
 __all__ = ["Kodik"]

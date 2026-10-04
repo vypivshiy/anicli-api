@@ -390,6 +390,42 @@ def test_kodik_expired_api_path_refresh_retry():
     mock_client.close()
 
 
+@pytest.mark.asyncio
+async def test_kodik_expired_api_path_refresh_retry_async():
+    """Verify that when API POST fails initially in async mode, Kodik refreshes the API path from JS and retries."""
+    Kodik._CACHED_API_PATH = "/old_expired_path"
+    post_attempts = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal post_attempts
+        url = str(request.url)
+        if "player.min.js" in url:
+            return httpx.Response(200, text=MOCK_JS_SCRIPT)
+        if "/old_expired_path" in url:
+            post_attempts += 1
+            return httpx.Response(403, text="Forbidden / Expired")
+        if "/ftor" in url:
+            post_attempts += 1
+            return httpx.Response(
+                200,
+                json={
+                    "links": {
+                        "720": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}]
+                    }
+                },
+            )
+        return httpx.Response(200, text=MOCK_HTML_PAGE)
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    kodik = Kodik(async_client=mock_client)
+    media = await kodik.a_extract("https://kodikplayer.com/seria/123/abc/720p")
+
+    assert post_attempts == 2
+    assert len(media.streams) == 1
+    assert Kodik._CACHED_API_PATH == "/ftor"
+    await mock_client.aclose()
+
+
 def _is_proxy_available() -> bool:
     try:
         s = socket.socket()

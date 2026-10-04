@@ -73,6 +73,15 @@ class BasePlayerExtractor(metaclass=_PlayerMeta):
 
     URL_RULE: Union[str, re.Pattern] = NotImplemented
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for attr in ("_extract_impl", "extract_media", "_extract_trans"):
+            fn = cls.__dict__.get(attr)
+            if fn is not None and hasattr(fn, "get_usual_function") and hasattr(fn, "get_async_function"):
+                cls._extract = fn.get_usual_function()  # type: ignore[assignment]
+                cls._async_extract = fn.get_async_function()  # type: ignore[assignment]
+                break
+
     def __init__(
         self,
         session: ClientSession | None = None,
