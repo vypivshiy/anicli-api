@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from typing import Any, Union
 
 import httpx
 from httpx import Response
@@ -15,9 +16,27 @@ from anicli_api._http import (
 from anicli_api.v2.exceptions import (
     ContentNotFoundError,
     GeoblockedError,
+    PlayerError,
     ProtectionBlockError,
     SourceError,
+    UnsupportedFeatureError,
 )
+from anicli_api.v2.models import (
+    Anime,
+    Episode,
+    OngoingResult,
+    SearchResult,
+    Source,
+    Video,
+    Videos,
+)
+from typing import TYPE_CHECKING
+
+from anicli_api.v2.player import player_registry
+from anicli_api.v2.runner import BackgroundRunner
+
+if TYPE_CHECKING:
+    from anicli_api.v2.source.base import BaseProvider
 
 GEOBLOCK_MARKERS = (
     "доступ ограничен",
@@ -26,6 +45,8 @@ GEOBLOCK_MARKERS = (
     "blocked in your country",
     "not available in your region",
 )
+
+_UNSET = object()
 
 
 def check_protection_blocks(response: Response) -> None:
@@ -100,8 +121,8 @@ async def _v2_async_response_hook(response: Response) -> None:
     check_protection_blocks(response)
 
 
-class Client(BaseHTTPSync):
-    """Synchronous HTTP client with retry transport, passive Anubis bypass, and protection detection."""
+class HTTPClient(BaseHTTPSync):
+    """Synchronous low-level HTTP client with retry transport and protection detection."""
 
     def __init__(
         self,
@@ -127,16 +148,16 @@ class Client(BaseHTTPSync):
         )
 
     @property
-    def client(self) -> Client:
+    def client(self) -> HTTPClient:
         return self
 
     @property
-    def http(self) -> Client:
+    def http(self) -> HTTPClient:
         return self
 
 
-class AsyncClient(BaseHTTPAsync):
-    """Asynchronous HTTP client with retry transport, passive Anubis bypass, and protection detection."""
+class AsyncHTTPClient(BaseHTTPAsync):
+    """Asynchronous low-level HTTP client with retry transport and protection detection."""
 
     def __init__(
         self,
@@ -162,24 +183,24 @@ class AsyncClient(BaseHTTPAsync):
         )
 
     @property
-    def client(self) -> AsyncClient:
+    def client(self) -> AsyncHTTPClient:
         return self
 
     @property
-    def http(self) -> AsyncClient:
+    def http(self) -> AsyncHTTPClient:
         return self
 
 
-def create_client(*, headers: dict[str, str] | None = None, proxy: str | None = None, **kwargs: Any) -> Client:
-    """Create a synchronous v2 HTTP client."""
-    return Client(headers=headers, proxy=proxy, **kwargs)
+def create_client(*, headers: dict[str, str] | None = None, proxy: str | None = None, **kwargs: Any) -> HTTPClient:
+    """Create a synchronous low-level HTTP client."""
+    return HTTPClient(headers=headers, proxy=proxy, **kwargs)
 
 
 def create_async_client(
     *, headers: dict[str, str] | None = None, proxy: str | None = None, **kwargs: Any
-) -> AsyncClient:
-    """Create an asynchronous v2 HTTP client."""
-    return AsyncClient(headers=headers, proxy=proxy, **kwargs)
+) -> AsyncHTTPClient:
+    """Create an asynchronous low-level HTTP client."""
+    return AsyncHTTPClient(headers=headers, proxy=proxy, **kwargs)
 
 
 def _merge_session_request_kwargs(
@@ -224,7 +245,7 @@ class ClientSession:
             self._client = client
             self._owns_client = False
         else:
-            self._client = Client(
+            self._client = HTTPClient(
                 headers=headers,
                 proxy=proxy,
                 timeout=timeout,
@@ -314,7 +335,7 @@ class AsyncClientSession:
             self._client = client
             self._owns_client = False
         else:
-            self._client = AsyncClient(
+            self._client = AsyncHTTPClient(
                 headers=headers,
                 proxy=proxy,
                 timeout=timeout,
@@ -390,9 +411,568 @@ class AsyncClientSession:
 BaseHTTPClient = ClientSession
 BaseAsyncHTTPClient = AsyncClientSession
 
+
+# ============================================================================
+# High-Level Ergonomic Client Interfaces (v2 Architecture)
+# ============================================================================
+
+
+class BoundProvider:
+    """Wraps a BaseProvider instance with an injected AsyncClient, providing polymorphic
+    navigation, seamless video extraction, and capability protocol forwarding.
+    """
+
+    def __init__(self, provider: BaseProvider, http: httpx.AsyncClient) -> None:
+        self.provider = provider
+        self.http = http
+
+    @property
+    def name(self) -> str:
+        """Registered provider identifier."""
+        return getattr(self.provider, "name", "") or self.provider.__class__.__name__.lower()
+
+    @property
+    def title(self) -> str:
+        """Human-readable provider title."""
+        return getattr(self.provider, "title", "") or self.name
+
+    @property
+    def supports_ongoing(self) -> bool:
+        """Whether the wrapped provider supports retrieving ongoing titles."""
+        from anicli_api.v2.source.base import SupportsOngoing
+
+        return isinstance(self.provider, SupportsOngoing)
+
+    @property
+    def supports_shikimori(self) -> bool:
+        """Whether the wrapped provider supports resolving anime by Shikimori ID."""
+        from anicli_api.v2.source.base import SupportsShikimori
+
+        return isinstance(self.provider, SupportsShikimori)
+
+    async def search(self, query: str, page: int = 1) -> list[SearchResult]:
+        """Search anime titles matching query."""
+        return await self.provider.search(query, page=page)
+
+    async def get_anime(
+        self,
+        target: Union[SearchResult, OngoingResult, str, int, dict[str, Any], Any],
+    ) -> Anime:
+        """Fetch full anime metadata for a search result, ongoing result, or identifier."""
+        return await self.provider.get_anime(target)
+
+    async def get_episodes(
+        self,
+        target: Union[Anime, SearchResult, OngoingResult, str, int, dict[str, Any], Any],
+    ) -> list[Episode]:
+        """Fetch episode list for an anime, search result, ongoing result, or identifier."""
+        return await self.provider.get_episodes(target)
+
+    async def get_sources(
+        self,
+        target: Union[Episode, str, int, dict[str, Any], Any],
+    ) -> list[Source]:
+        """Fetch video embed sources for an episode or identifier."""
+        return await self.provider.get_sources(target)
+
+    async def extract_video(self, source: Union[Source, str, Any], **kwargs: Any) -> Videos:
+        """Seamless video extraction delegating to player_registry with direct source fallback."""
+        if isinstance(source, Source):
+            url = source.url
+            context = source.context
+        elif isinstance(source, str):
+            url = source
+            context = kwargs.pop("context", None)
+        elif hasattr(source, "url"):
+            url = getattr(source, "url")
+            context = getattr(source, "context", None)
+        else:
+            raise TypeError(f"Expected Source instance or URL string, got {type(source)!r}")
+
+        call_context = kwargs.pop("context", context)
+
+        try:
+            return await player_registry.extract(url, http=self.http, context=call_context, **kwargs)
+        except PlayerError:
+            extra = getattr(source, "extra", {}) if (isinstance(source, Source) or hasattr(source, "extra")) else {}
+            if extra and ("std" in extra or "hd" in extra):
+                items: list[Video] = []
+                if extra.get("std"):
+                    items.append(Video(url=extra["std"], quality=480, format="mp4"))
+                if extra.get("hd"):
+                    items.append(Video(url=extra["hd"], quality=720, format="mp4"))
+                if items:
+                    return Videos(items, player=getattr(source, "title", "direct"))
+            raise
+
+    extract = extract_video
+
+    async def ongoing(self, page: int = 1) -> list[OngoingResult]:
+        """Fetch ongoing releases if supported by the provider."""
+        if not self.supports_ongoing:
+            raise UnsupportedFeatureError(
+                f"Provider '{self.name}' does not support ongoing releases",
+                provider=self.name,
+                feature="ongoing",
+            )
+        return await self.provider.ongoing(page=page)  # type: ignore[attr-defined]
+
+    async def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
+        """Fetch anime metadata by Shikimori ID if supported by the provider."""
+        if not self.supports_shikimori:
+            raise UnsupportedFeatureError(
+                f"Provider '{self.name}' does not support Shikimori resolution",
+                provider=self.name,
+                feature="shikimori",
+            )
+        return await self.provider.get_by_shikimori_id(id)  # type: ignore[attr-defined]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.provider, name)
+
+    def __repr__(self) -> str:
+        return f"<BoundProvider name={self.name!r} provider={self.provider!r}>"
+
+
+class Client:
+    """High-level asynchronous client managing HTTP session lifecycle and provider configurations."""
+
+    def __init__(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        proxy: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        http: httpx.AsyncClient | None = None,
+        client: httpx.AsyncClient | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self._default_headers = dict(headers) if headers else {}
+        self._default_proxy = proxy
+        self._default_timeout = timeout
+        self._default_transport = transport
+        self._extra_kwargs = dict(kwargs)
+        self._scoped_clients: list[httpx.AsyncClient] = []
+
+        raw_client = http or client
+        if raw_client is not None:
+            self._http = raw_client
+            self._owns_http = False
+        else:
+            self._http = self._create_async_client(
+                headers=self._default_headers,
+                proxy=self._default_proxy,
+                timeout=self._default_timeout,
+                transport=self._default_transport,
+                **self._extra_kwargs,
+            )
+            self._owns_http = True
+
+        self._closed = False
+
+    @staticmethod
+    def _create_async_client(
+        *,
+        headers: dict[str, str] | None = None,
+        proxy: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        **kwargs: Any,
+    ) -> httpx.AsyncClient:
+        event_hooks = kwargs.pop("event_hooks", None) or {}
+        resp_hooks = list(event_hooks.get("response", []))
+        if _v2_async_response_hook not in resp_hooks:
+            resp_hooks.append(_v2_async_response_hook)
+        event_hooks["response"] = resp_hooks
+
+        client_kwargs: dict[str, Any] = {
+            "headers": headers,
+            "timeout": timeout,
+            "event_hooks": event_hooks,
+            **kwargs,
+        }
+        if proxy is not None:
+            client_kwargs["proxy"] = proxy
+        if transport is not None:
+            client_kwargs["transport"] = transport
+
+        return httpx.AsyncClient(**client_kwargs)
+
+    @property
+    def http(self) -> httpx.AsyncClient:
+        """The underlying httpx.AsyncClient instance."""
+        return self._http
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        """Alias for http."""
+        return self._http
+
+    @property
+    def is_closed(self) -> bool:
+        """Whether the client has been closed."""
+        return self._closed or self._http.is_closed
+
+    def provider(
+        self,
+        name: str | type[BaseProvider],
+        *,
+        proxy: Any = _UNSET,
+        headers: dict[str, str] | None = None,
+        timeout: Any = _UNSET,
+        **kwargs: Any,
+    ) -> BoundProvider:
+        """Create a BoundProvider instance with cascading configuration.
+
+        Configuration priority:
+        1. Explicit kwargs passed to provider()
+        2. Client defaults set during Client.__init__()
+        """
+        from anicli_api.v2.source.base import BaseProvider
+        from anicli_api.v2.source.registry import provider_registry
+
+        if isinstance(name, str):
+            provider_cls = provider_registry.get_provider(name)
+        elif isinstance(name, type) and issubclass(name, BaseProvider):
+            provider_cls = name
+        else:
+            raise TypeError(f"Expected provider name (str) or BaseProvider subclass, got {type(name)!r}")
+
+        has_overrides = (
+            proxy is not _UNSET
+            or headers is not None
+            or timeout is not _UNSET
+            or bool(kwargs)
+        )
+
+        effective_proxy = proxy if proxy is not _UNSET else self._default_proxy
+
+        if not has_overrides:
+            provider_http = self._http
+        else:
+            merged_headers = dict(self._default_headers)
+            if headers:
+                merged_headers.update(headers)
+
+            effective_timeout = timeout if timeout is not _UNSET else self._default_timeout
+
+            scoped_kwargs = dict(self._extra_kwargs)
+            scoped_kwargs.update(kwargs)
+
+            # Preserve mock/custom transport if set on client and not overridden
+            scoped_transport = scoped_kwargs.pop("transport", None)
+            if scoped_transport is None:
+                if isinstance(self._default_transport, httpx.MockTransport):
+                    scoped_transport = self._default_transport
+                elif proxy is _UNSET:
+                    scoped_transport = self._default_transport
+
+            provider_http = self._create_async_client(
+                headers=merged_headers,
+                proxy=effective_proxy,
+                timeout=effective_timeout,
+                transport=scoped_transport,
+                **scoped_kwargs,
+            )
+            self._scoped_clients.append(provider_http)
+
+        try:
+            provider_inst = provider_cls(http=provider_http, proxy=effective_proxy)
+        except TypeError:
+            provider_inst = provider_cls(http=provider_http)
+
+        return BoundProvider(provider=provider_inst, http=provider_http)
+
+    get_provider = provider
+
+    def animego(self, **kwargs: Any) -> BoundProvider:
+        """Get bound AnimeGo provider."""
+        return self.provider("animego", **kwargs)
+
+    def animevost(self, **kwargs: Any) -> BoundProvider:
+        """Get bound AnimeVost provider."""
+        return self.provider("animevost", **kwargs)
+
+    async def extract_video(self, source: Union[Source, str, Any], **kwargs: Any) -> Videos:
+        """Extract videos for a source using default client."""
+        if isinstance(source, Source):
+            url = source.url
+            context = source.context
+        elif isinstance(source, str):
+            url = source
+            context = kwargs.pop("context", None)
+        elif hasattr(source, "url"):
+            url = getattr(source, "url")
+            context = getattr(source, "context", None)
+        else:
+            raise TypeError(f"Expected Source instance or URL string, got {type(source)!r}")
+
+        call_context = kwargs.pop("context", context)
+        try:
+            return await player_registry.extract(url, http=self._http, context=call_context, **kwargs)
+        except PlayerError:
+            extra = getattr(source, "extra", {}) if (isinstance(source, Source) or hasattr(source, "extra")) else {}
+            if extra and ("std" in extra or "hd" in extra):
+                items: list[Video] = []
+                if extra.get("std"):
+                    items.append(Video(url=extra["std"], quality=480, format="mp4"))
+                if extra.get("hd"):
+                    items.append(Video(url=extra["hd"], quality=720, format="mp4"))
+                if items:
+                    return Videos(items, player=getattr(source, "title", "direct"))
+            raise
+
+    extract = extract_video
+
+    async def aclose(self) -> None:
+        """Close primary HTTP client and all scoped provider clients."""
+        if self._closed:
+            return
+        self._closed = True
+
+        for client in self._scoped_clients:
+            if not client.is_closed:
+                try:
+                    await client.aclose()
+                except Exception:
+                    pass
+        self._scoped_clients.clear()
+
+        if self._owns_http and not self._http.is_closed:
+            await self._http.aclose()
+
+    async def __aenter__(self) -> Client:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        await self.aclose()
+
+    def __repr__(self) -> str:
+        return f"<Client closed={self.is_closed}>"
+
+
+AsyncClient = Client
+
+
+class SyncBoundProvider:
+    """Synchronous facade wrapping BoundProvider, executing coroutines via BackgroundRunner."""
+
+    def __init__(self, bound: BoundProvider, runner: BackgroundRunner) -> None:
+        self._bound = bound
+        self._runner = runner
+
+    @property
+    def name(self) -> str:
+        """Registered provider identifier."""
+        return self._bound.name
+
+    @property
+    def title(self) -> str:
+        """Human-readable provider title."""
+        return self._bound.title
+
+    @property
+    def supports_ongoing(self) -> bool:
+        """Whether the wrapped provider supports retrieving ongoing titles."""
+        return self._bound.supports_ongoing
+
+    @property
+    def supports_shikimori(self) -> bool:
+        """Whether the wrapped provider supports resolving anime by Shikimori ID."""
+        return self._bound.supports_shikimori
+
+    @property
+    def http(self) -> httpx.AsyncClient:
+        """Underlying async client for this provider."""
+        return self._bound.http
+
+    @property
+    def bound_provider(self) -> BoundProvider:
+        """Underlying async BoundProvider."""
+        return self._bound
+
+    @property
+    def provider(self) -> BaseProvider:
+        """Underlying BaseProvider instance."""
+        return self._bound.provider
+
+    def search(self, query: str, page: int = 1) -> list[SearchResult]:
+        """Search anime titles matching query."""
+        return self._runner.run(self._bound.search(query, page=page))
+
+    def get_anime(
+        self,
+        target: Union[SearchResult, OngoingResult, str, int, dict[str, Any], Any],
+    ) -> Anime:
+        """Fetch full anime metadata for a search result, ongoing result, or identifier."""
+        return self._runner.run(self._bound.get_anime(target))
+
+    def get_episodes(
+        self,
+        target: Union[Anime, SearchResult, OngoingResult, str, int, dict[str, Any], Any],
+    ) -> list[Episode]:
+        """Fetch episode list for an anime, search result, ongoing result, or identifier."""
+        return self._runner.run(self._bound.get_episodes(target))
+
+    def get_sources(
+        self,
+        target: Union[Episode, str, int, dict[str, Any], Any],
+    ) -> list[Source]:
+        """Fetch video embed sources for an episode or identifier."""
+        return self._runner.run(self._bound.get_sources(target))
+
+    def extract_video(self, source: Union[Source, str, Any], **kwargs: Any) -> Videos:
+        """Extract videos for a source."""
+        return self._runner.run(self._bound.extract_video(source, **kwargs))
+
+    extract = extract_video
+
+    def ongoing(self, page: int = 1) -> list[OngoingResult]:
+        """Fetch ongoing releases."""
+        return self._runner.run(self._bound.ongoing(page=page))
+
+    def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
+        """Fetch anime metadata by Shikimori ID."""
+        return self._runner.run(self._bound.get_by_shikimori_id(id))
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self._bound, name)
+        if callable(attr):
+            def wrapper(*args: Any, **kwargs: Any) -> Any:
+                res = attr(*args, **kwargs)
+                if asyncio.iscoroutine(res):
+                    return self._runner.run(res)
+                return res
+            return wrapper
+        return attr
+
+    def __repr__(self) -> str:
+        return f"<SyncBoundProvider name={self.name!r} bound={self._bound!r}>"
+
+
+class SyncClient:
+    """Synchronous client facade managing HTTP sessions and background runner."""
+
+    def __init__(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        proxy: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        runner: BackgroundRunner | None = None,
+        http: httpx.AsyncClient | None = None,
+        client: httpx.AsyncClient | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if runner is not None:
+            self._runner = runner
+            self._owns_runner = False
+        else:
+            self._runner = BackgroundRunner()
+            self._owns_runner = True
+
+        self._async_client = Client(
+            headers=headers,
+            proxy=proxy,
+            timeout=timeout,
+            transport=transport,
+            http=http,
+            client=client,
+            **kwargs,
+        )
+
+    @property
+    def http(self) -> httpx.AsyncClient:
+        """Underlying httpx.AsyncClient instance."""
+        return self._async_client.http
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        """Alias for http."""
+        return self._async_client.http
+
+    @property
+    def is_closed(self) -> bool:
+        """Whether the client or runner has been closed."""
+        return self._async_client.is_closed or self._runner.is_closed
+
+    @property
+    def runner(self) -> BackgroundRunner:
+        """The BackgroundRunner instance."""
+        return self._runner
+
+    def provider(
+        self,
+        name: str | type[BaseProvider],
+        *,
+        proxy: Any = _UNSET,
+        headers: dict[str, str] | None = None,
+        timeout: Any = _UNSET,
+        **kwargs: Any,
+    ) -> SyncBoundProvider:
+        """Create a SyncBoundProvider with cascading configuration."""
+        bound = self._async_client.provider(
+            name,
+            proxy=proxy,
+            headers=headers,
+            timeout=timeout,
+            **kwargs,
+        )
+        return SyncBoundProvider(bound=bound, runner=self._runner)
+
+    get_provider = provider
+
+    def animego(self, **kwargs: Any) -> SyncBoundProvider:
+        """Get bound sync AnimeGo provider."""
+        return self.provider("animego", **kwargs)
+
+    def animevost(self, **kwargs: Any) -> SyncBoundProvider:
+        """Get bound sync AnimeVost provider."""
+        return self.provider("animevost", **kwargs)
+
+    def extract_video(self, source: Union[Source, str, Any], **kwargs: Any) -> Videos:
+        """Extract videos for a source using default client."""
+        return self._runner.run(self._async_client.extract_video(source, **kwargs))
+
+    extract = extract_video
+
+    def close(self) -> None:
+        """Close async clients and background runner."""
+        try:
+            if not self._async_client.is_closed:
+                self._runner.run(self._async_client.aclose())
+        finally:
+            if self._owns_runner:
+                self._runner.close()
+
+    def __enter__(self) -> SyncClient:
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __repr__(self) -> str:
+        return f"<SyncClient closed={self.is_closed}>"
+
+
 __all__ = [
+    # High-level v2 interfaces
     "Client",
     "AsyncClient",
+    "SyncClient",
+    "BoundProvider",
+    "SyncBoundProvider",
+    # Low-level sessions & utilities
+    "HTTPClient",
+    "AsyncHTTPClient",
     "create_client",
     "create_async_client",
     "ClientSession",
