@@ -16,7 +16,6 @@ dependencies = [
     { name = "cssselect" },
     { name = "httpx", extra = ["brotli", "http2", "socks"] },
     { name = "lxml" },
-    { name = "transfunctions" },
     { name = "typing-extensions", marker = "python_full_version < '3.11'" },
 ]
 
@@ -38,7 +37,6 @@ requires-dist = [
     { name = "cssselect", specifier = ">=1.2.0" },
     { name = "httpx", extras = ["brotli", "http2", "socks"], specifier = ">=0.28.1" },
     { name = "lxml", specifier = ">=6.0.2" },
-    { name = "transfunctions", specifier = ">=0.0.14" },
     { name = "typing-extensions", marker = "python_full_version < '3.11'", specifier = ">=4.12.2" },
 ]
 
@@ -292,45 +290,12 @@ wheels = [
 ]
 
 [[package]]
-name = "dill"
-version = "0.4.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/12/80/630b4b88364e9a8c8c5797f4602d0f76ef820909ee32f0bacb9f90654042/dill-0.4.0.tar.gz", hash = "sha256:0633f1d2df477324f53a895b02c901fb961bdbf65a17122586ea7019292cbcf0", size = 186976, upload-time = "2025-04-16T00:41:48.867Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/50/3d/9373ad9c56321fdab5b41197068e1d8c25883b3fea29dd361f9b55116869/dill-0.4.0-py3-none-any.whl", hash = "sha256:44f54bf6412c2c8464c14e8243eb163690a9800dbe2c367330883b19c7561049", size = 119668, upload-time = "2025-04-16T00:41:47.671Z" },
-]
-
-[[package]]
-name = "displayhooks"
-version = "0.0.7"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions", marker = "python_full_version < '3.10'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/9f/14/49b1d8d10da5b0b3b6673d184e440d1dc284d3a55c8efeba2cead7626f98/displayhooks-0.0.7.tar.gz", hash = "sha256:aa02d6df869cc48acb6f0c373fed298ad0a59ca8d14bc0bd3679993b2a3131ff", size = 5945, upload-time = "2026-06-30T22:38:48.664Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/c7/abed000e852c9076a31c1826595425c90d04c0042d4c099169f319f463ec/displayhooks-0.0.7-py3-none-any.whl", hash = "sha256:f45c63a61b6a8fa10f042cf6ed42ba80ccab4914414519b82c8b0fede74c0830", size = 5476, upload-time = "2026-06-30T22:38:47.418Z" },
-]
-
-[[package]]
 name = "exceptiongroup"
 version = "1.2.2"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/09/35/2495c4ac46b980e4ca1f6ad6db102322ef3ad2410b79fdde159a4b0f3b92/exceptiongroup-1.2.2.tar.gz", hash = "sha256:47c2edf7c6738fafb49fd34290706d1a1a2f4d1c6df275526b62cbb4aa5393cc", size = 28883, upload-time = "2024-07-12T22:26:00.161Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/02/cc/b7e31358aac6ed1ef2bb790a9746ac2c69bcb3c8588b41616914eb106eaf/exceptiongroup-1.2.2-py3-none-any.whl", hash = "sha256:3111b9d131c238bec2f8f516e123e14ba243563fb135d3fe885990585aa7795b", size = 16453, upload-time = "2024-07-12T22:25:58.476Z" },
-]
-
-[[package]]
-name = "getsources"
-version = "0.0.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "dill" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/87/50/3ed4c6bf00145362383ef63e4906dfae5be1992a4dc2b2948a19af533763/getsources-0.0.4.tar.gz", hash = "sha256:e37f7cf3ba17d158f0ac17b9386495d12cb34f5006fe1aba82a4ffc54550eca1", size = 11383, upload-time = "2026-03-30T14:33:04.676Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d8/dd/4802aa3d51d70d5893e8343caa8e60390000bcae9fee58a32ffe1a7c4365/getsources-0.0.4-py3-none-any.whl", hash = "sha256:fe5b728300bff0d0a66ace457de2075618b7581282383912157829daf88dbe56", size = 7805, upload-time = "2026-03-30T14:33:03.674Z" },
 ]
 
 [[package]]
@@ -875,20 +840,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5b/b9/1ed31d167be802da0fc95020d04cd27b7d7065cc6fbefdd2f9186f60d7bd/tomli-2.2.1-cp313-cp313-win32.whl", hash = "sha256:d3f5614314d758649ab2ab3a62d4f2004c825922f9e370b29416484086b264ec", size = 98724, upload-time = "2024-11-27T22:38:32.837Z" },
     { url = "https://files.pythonhosted.org/packages/c7/32/b0963458706accd9afcfeb867c0f9175a741bf7b19cd424230714d722198/tomli-2.2.1-cp313-cp313-win_amd64.whl", hash = "sha256:a38aa0308e754b0e3c67e344754dff64999ff9b513e691d0e786265c93583c69", size = 109383, upload-time = "2024-11-27T22:38:34.455Z" },
     { url = "https://files.pythonhosted.org/packages/6e/c2/61d3e0f47e2b74ef40a68b9e6ad5984f6241a942f7cd3bbfbdbd03861ea9/tomli-2.2.1-py3-none-any.whl", hash = "sha256:cb55c73c5f4408779d0cf3eef9f762b9c9f147a77de7b258bef0a5628adc85cc", size = 14257, upload-time = "2024-11-27T22:38:35.385Z" },
-]
-
-[[package]]
-name = "transfunctions"
-version = "0.0.14"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "displayhooks" },
-    { name = "getsources" },
-    { name = "typing-extensions", marker = "python_full_version < '3.11'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/17/2c/0608abdba0bc4ec18161aa70204ae101fb1548a397906faeb41eb930fe4a/transfunctions-0.0.14.tar.gz", hash = "sha256:b04ceaba265fdf68b8a34d7c5322f8e8d2d94d1b664de4692e8d38140c7d179f", size = 19936, upload-time = "2026-07-20T23:02:23.519Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/75/83822f48a7db843ec212167d99e25b37c37f29781eb33f598652fc48e2a2/transfunctions-0.0.14-py3-none-any.whl", hash = "sha256:00dc637afb11f40bc61082ea4159ea96c40f7a528ea3222cfcfbf21ab81ee012", size = 15876, upload-time = "2026-07-20T23:02:22.269Z" },
 ]
 
 [[package]]
