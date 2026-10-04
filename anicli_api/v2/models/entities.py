@@ -6,7 +6,7 @@ from typing import Any, Optional
 from anicli_api.v2.models.base import BaseDTO
 
 
-@dataclass
+@dataclass(frozen=True)
 class SearchResult(BaseDTO):
     """Represents a search result entry from an anime provider."""
 
@@ -21,7 +21,7 @@ class SearchResult(BaseDTO):
         return self.title
 
 
-@dataclass
+@dataclass(frozen=True)
 class OngoingResult(BaseDTO):
     """Represents an ongoing/recently updated anime release entry."""
 
@@ -36,7 +36,7 @@ class OngoingResult(BaseDTO):
         return self.title
 
 
-@dataclass
+@dataclass(frozen=True)
 class Anime(BaseDTO):
     """Represents full metadata of an anime title."""
 
@@ -52,7 +52,7 @@ class Anime(BaseDTO):
         return self.title
 
 
-@dataclass
+@dataclass(frozen=True)
 class Episode(BaseDTO):
     """Represents a specific episode of an anime."""
 
@@ -66,7 +66,7 @@ class Episode(BaseDTO):
         return f"[{self.ordinal}] {self.title}"
 
 
-@dataclass
+@dataclass(frozen=True)
 class Source(BaseDTO):
     """Represents a video source (player embed) for an episode with extraction context."""
 

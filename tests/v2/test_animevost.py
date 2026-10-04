@@ -183,8 +183,8 @@ def test_base_provider_helpers(provider: AnimeVost) -> None:
     ep = Episode(id="1234_1", title="Episode 1", ordinal=1)
     assert provider.extract_id(ep) == "1234_1"
 
-    assert provider.extract_id({"id": 999}) == 999
-    assert provider.extract_id(42) == 42
+    assert provider.extract_id({"id": 999}) == "999"
+    assert provider.extract_id(42) == "42"
     assert provider.extract_id("100") == "100"
     assert provider.extract_id("https://animevost.org/tip/tv/1234-anime.html") == "1234"
 

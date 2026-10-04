@@ -26,9 +26,12 @@ from anicli_api.v2.models import (
     Source,
     Videos,
 )
+from anicli_api.v2.adapter import LegacyAdapter
+from anicli_api.v2.player import DirectStreamPlayer, player_registry
 from anicli_api.v2.runner import BackgroundRunner
-from anicli_api.v2.source.animego import AnimeGo
-from anicli_api.v2.source.animevost import AnimeVost
+from anicli_api.v2.source.animego import AnimeGo, SyncAnimeGo
+from anicli_api.v2.source.animevost import AnimeVost, SyncAnimeVost
+from anicli_api.v2.source.base import SupportsOngoing, SupportsShikimori
 from tests.v2.test_animego import make_animego_mock_handler
 from tests.v2.test_animevost import create_mock_handler as make_animevost_mock_handler
 from tests.v2.test_kodik import MOCK_HTML_PAGE, MOCK_JS_SCRIPT
@@ -716,3 +719,105 @@ def test_e2e_animevost_sync_pipeline() -> None:
         assert len(videos) == 2
         assert videos.best is not None
         assert videos.best.quality == 720
+
+
+def test_spec_requirement_18_capability_protocols() -> None:
+    mock_trans = httpx.MockTransport(make_combined_mock_handler())
+    client = Client(transport=mock_trans)
+    vost = client.provider("animevost")
+    go = client.provider("animego")
+
+    assert not isinstance(vost, SupportsShikimori)
+    assert isinstance(go, SupportsShikimori)
+    assert isinstance(vost, SupportsOngoing)
+    assert isinstance(go, SupportsOngoing)
+
+    sync_client = SyncClient(transport=mock_trans)
+    try:
+        s_vost = sync_client.provider("animevost")
+        s_go = sync_client.provider("animego")
+
+        assert not isinstance(s_vost, SupportsShikimori)
+        assert isinstance(s_go, SupportsShikimori)
+        assert isinstance(s_vost, SupportsOngoing)
+        assert isinstance(s_go, SupportsOngoing)
+    finally:
+        sync_client.close()
+
+
+@pytest.mark.asyncio
+async def test_direct_stream_player_resolution_and_extraction() -> None:
+    # 1. Direct stream player resolution
+    assert player_registry.resolve("https://cdn.example.com/video.mp4") is DirectStreamPlayer
+    assert player_registry.resolve("https://cdn.example.com/stream.m3u8?token=xyz") is DirectStreamPlayer
+
+    # 2. Extract direct stream
+    async with httpx.AsyncClient() as http:
+        res = await player_registry.extract("https://cdn.example.com/video_720p.mp4", http=http)
+        assert isinstance(res, Videos)
+        assert len(res) == 1
+        assert res[0].format == "mp4"
+        assert res[0].quality == 720
+
+        # With extra std and hd
+        res_extra = await player_registry.extract(
+            "https://cdn.example.com/video.mp4",
+            http=http,
+            extra={"std": "https://cdn.example.com/480.mp4", "hd": "https://cdn.example.com/720.mp4"},
+        )
+        assert len(res_extra) == 2
+        assert [v.quality for v in res_extra] == [480, 720]
+
+
+@pytest.mark.asyncio
+async def test_safe_synchronous_execution_from_running_event_loop() -> None:
+    # Running inside an active asyncio loop: bare asyncio.run() would raise RuntimeError
+    mock_trans = httpx.MockTransport(make_combined_mock_handler())
+    sync_http = httpx.Client(transport=mock_trans)
+
+    # 1. SyncAnimeGo
+    sync_go = SyncAnimeGo(client=sync_http)
+    try:
+        res_go = sync_go.search("lain")
+        assert len(res_go) > 0
+        anime_go = sync_go.get_anime(res_go[0])
+        assert anime_go.id == "1114"
+        episodes_go = sync_go.get_episodes(anime_go)
+        assert len(episodes_go) > 0
+        sources_go = sync_go.get_sources(episodes_go[0])
+        assert len(sources_go) > 0
+        shiki_go = sync_go.get_by_shikimori_id(1114)
+        assert shiki_go.id == "1114"
+    finally:
+        sync_go.close()
+
+    # 2. SyncAnimeVost
+    sync_vost = SyncAnimeVost(client=sync_http)
+    try:
+        res_vost = sync_vost.search("lain")
+        assert len(res_vost) > 0
+        anime_vost = sync_vost.get_anime(res_vost[0])
+        assert anime_vost.id == "1234"
+        episodes_vost = sync_vost.get_episodes(anime_vost)
+        assert len(episodes_vost) > 0
+        sources_vost = sync_vost.get_sources(episodes_vost[0])
+        assert len(sources_vost) > 0
+    finally:
+        sync_vost.close()
+
+    # 3. LegacyAdapter entities
+    async_http = httpx.AsyncClient(transport=mock_trans)
+    adapter = LegacyAdapter.from_provider("animego", http_client=sync_http, http_async_client=async_http)
+    try:
+        searches = adapter.search("lain")
+        assert len(searches) > 0
+        # Calling get_anime on LegacySearch inside running event loop:
+        legacy_anime = searches[0].get_anime()
+        assert legacy_anime.title
+        legacy_episodes = legacy_anime.get_episodes()
+        assert len(legacy_episodes) > 0
+        legacy_sources = legacy_episodes[0].get_sources()
+        assert len(legacy_sources) > 0
+    finally:
+        adapter.close()
+

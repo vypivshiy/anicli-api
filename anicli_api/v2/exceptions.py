@@ -141,7 +141,7 @@ class ParseError(AnicliError):
         self.payload = payload
 
 
-class UnsupportedFeatureError(AnicliError):
+class UnsupportedFeatureError(AnicliError, AttributeError):
     """Raised when attempting to use a feature not supported by the provider/extractor."""
 
     def __init__(

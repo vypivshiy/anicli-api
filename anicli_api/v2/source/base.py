@@ -60,24 +60,24 @@ class BaseProvider(ABC):
         """Fetch video player embed sources for an episode or identifier."""
         raise NotImplementedError
 
-    def extract_id(self, target: Any) -> str | int:
-        """Extract an ID (str or int) from a model, dictionary, URL, or raw value."""
+    def extract_id(self, target: Any) -> str:
+        """Extract a string ID from a model, dictionary, URL, or raw value."""
         if hasattr(target, "id"):
-            return getattr(target, "id")
+            return str(getattr(target, "id"))
         if isinstance(target, dict) and "id" in target:
-            return target["id"]
+            return str(target["id"])
         if isinstance(target, int):
-            return target
+            return str(target)
         if isinstance(target, str):
             target_str = target.strip()
             if target_str.isdigit():
                 return target_str
             match = re.search(r"/(\d+)(?:-[^/]+)?(?:\.html)?/?$", target_str)
             if match:
-                return match.group(1)
+                return str(match.group(1))
             match_digits = re.search(r"(\d+)", target_str)
             if match_digits and ("/" in target_str or target_str.startswith("http")):
-                return match_digits.group(1)
+                return str(match_digits.group(1))
             return target_str
         raise TypeError(f"Unsupported target type for ID extraction: {type(target)!r}")
 

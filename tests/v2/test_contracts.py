@@ -696,3 +696,65 @@ def test_raise_for_status_mappings():
 def test_base_client_aliases():
     assert BaseHTTPClient is ClientSession
     assert BaseAsyncHTTPClient is AsyncClientSession
+
+
+def test_dtos_are_frozen():
+    import dataclasses
+
+    sr = SearchResult(id="1", title="T", url="U")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        sr.title = "Mutated"  # type: ignore[misc]
+    replaced_sr = dataclasses.replace(sr, title="Updated")
+    assert replaced_sr.title == "Updated"
+    assert sr.title == "T"
+
+    ong = OngoingResult(id="2", title="T2", url="U2")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ong.title = "Mutated"  # type: ignore[misc]
+    replaced_ong = dataclasses.replace(ong, title="Updated")
+    assert replaced_ong.title == "Updated"
+
+    anime = Anime(id="3", title="T3", url="U3")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        anime.title = "Mutated"  # type: ignore[misc]
+    replaced_anime = dataclasses.replace(anime, genres=["Action"])
+    assert replaced_anime.genres == ["Action"]
+
+    ep = Episode(id="4", title="T4", ordinal=1)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ep.ordinal = 2  # type: ignore[misc]
+    replaced_ep = dataclasses.replace(ep, ordinal=2)
+    assert replaced_ep.ordinal == 2
+
+    src = Source(id="5", title="T5", url="U5")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        src.url = "Mutated"  # type: ignore[misc]
+    replaced_src = dataclasses.replace(src, title="NewTitle")
+    assert replaced_src.title == "NewTitle"
+
+    v = Video(url="U6", quality=720, format="mp4")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        v.quality = 1080  # type: ignore[misc]
+    replaced_v = dataclasses.replace(v, quality=1080)
+    assert replaced_v.quality == 1080
+
+
+def test_base_provider_extract_id_always_returns_str():
+    from anicli_api.v2.source.base import BaseProvider
+
+    class DummyProvider(BaseProvider):
+        async def search(self, query: str, page: int = 1): return []
+        async def get_anime(self, target: Any): raise NotImplementedError
+        async def get_episodes(self, target: Any): return []
+        async def get_sources(self, target: Any): return []
+
+    p = DummyProvider(http=MagicMock())
+    assert p.extract_id(12345) == "12345"
+    assert isinstance(p.extract_id(12345), str)
+    assert p.extract_id({"id": 6789}) == "6789"
+    assert isinstance(p.extract_id({"id": 6789}), str)
+    assert p.extract_id("https://site.org/anime/42-title.html") == "42"
+    assert isinstance(p.extract_id("https://site.org/anime/42-title.html"), str)
+    assert p.extract_id(SearchResult(id="999", title="T", url="U")) == "999"
+    assert isinstance(p.extract_id(SearchResult(id="999", title="T", url="U")), str)
+

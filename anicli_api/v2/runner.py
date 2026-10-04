@@ -98,4 +98,17 @@ class BackgroundRunner:
         self.close()
 
 
-__all__ = ["BackgroundRunner"]
+_shared_runner: Optional[BackgroundRunner] = None
+_shared_lock = threading.Lock()
+
+
+def get_shared_runner() -> BackgroundRunner:
+    """Return a process-wide shared BackgroundRunner instance, creating it if needed."""
+    global _shared_runner
+    with _shared_lock:
+        if _shared_runner is None or _shared_runner.is_closed or not _shared_runner.is_running:
+            _shared_runner = BackgroundRunner()
+        return _shared_runner
+
+
+__all__ = ["BackgroundRunner", "get_shared_runner"]

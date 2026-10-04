@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Union
+from typing import Any, Optional, Union, cast
 
 import httpx
 from httpx import Response
@@ -16,7 +16,6 @@ from anicli_api._http import (
 from anicli_api.v2.exceptions import (
     ContentNotFoundError,
     GeoblockedError,
-    PlayerError,
     ProtectionBlockError,
     SourceError,
     UnsupportedFeatureError,
@@ -27,7 +26,6 @@ from anicli_api.v2.models import (
     OngoingResult,
     SearchResult,
     Source,
-    Video,
     Videos,
 )
 from typing import TYPE_CHECKING
@@ -422,23 +420,33 @@ class BoundProvider:
     navigation, seamless video extraction, and capability protocol forwarding.
     """
 
-    def __init__(self, provider: BaseProvider, http: httpx.AsyncClient) -> None:
+    def __init__(self, provider: Optional[BaseProvider], http: httpx.AsyncClient) -> None:
         self.provider = provider
         self.http = http
+        if self.supports_ongoing:
+            self.ongoing = self._ongoing
+        if self.supports_shikimori:
+            self.get_by_shikimori_id = self._get_by_shikimori_id
 
     @property
     def name(self) -> str:
         """Registered provider identifier."""
+        if self.provider is None:
+            return ""
         return getattr(self.provider, "name", "") or self.provider.__class__.__name__.lower()
 
     @property
     def title(self) -> str:
         """Human-readable provider title."""
+        if self.provider is None:
+            return ""
         return getattr(self.provider, "title", "") or self.name
 
     @property
     def supports_ongoing(self) -> bool:
         """Whether the wrapped provider supports retrieving ongoing titles."""
+        if self.provider is None:
+            return False
         from anicli_api.v2.source.base import SupportsOngoing
 
         return isinstance(self.provider, SupportsOngoing)
@@ -446,12 +454,16 @@ class BoundProvider:
     @property
     def supports_shikimori(self) -> bool:
         """Whether the wrapped provider supports resolving anime by Shikimori ID."""
+        if self.provider is None:
+            return False
         from anicli_api.v2.source.base import SupportsShikimori
 
         return isinstance(self.provider, SupportsShikimori)
 
     async def search(self, query: str, page: int = 1) -> list[SearchResult]:
         """Search anime titles matching query."""
+        if self.provider is None:
+            raise RuntimeError("BoundProvider has no attached provider")
         return await self.provider.search(query, page=page)
 
     async def get_anime(
@@ -459,6 +471,8 @@ class BoundProvider:
         target: Union[SearchResult, OngoingResult, str, int, dict[str, Any], Any],
     ) -> Anime:
         """Fetch full anime metadata for a search result, ongoing result, or identifier."""
+        if self.provider is None:
+            raise RuntimeError("BoundProvider has no attached provider")
         return await self.provider.get_anime(target)
 
     async def get_episodes(
@@ -466,6 +480,8 @@ class BoundProvider:
         target: Union[Anime, SearchResult, OngoingResult, str, int, dict[str, Any], Any],
     ) -> list[Episode]:
         """Fetch episode list for an anime, search result, ongoing result, or identifier."""
+        if self.provider is None:
+            raise RuntimeError("BoundProvider has no attached provider")
         return await self.provider.get_episodes(target)
 
     async def get_sources(
@@ -473,6 +489,8 @@ class BoundProvider:
         target: Union[Episode, str, int, dict[str, Any], Any],
     ) -> list[Source]:
         """Fetch video embed sources for an episode or identifier."""
+        if self.provider is None:
+            raise RuntimeError("BoundProvider has no attached provider")
         return await self.provider.get_sources(target)
 
     async def extract_video(self, source: Union[Source, str, Any], **kwargs: Any) -> Videos:
@@ -480,55 +498,60 @@ class BoundProvider:
         if isinstance(source, Source):
             url = source.url
             context = source.context
+            extra = source.extra
+            title = source.title
         elif isinstance(source, str):
             url = source
             context = kwargs.pop("context", None)
+            extra = kwargs.pop("extra", {})
+            title = kwargs.pop("title", "direct")
         elif hasattr(source, "url"):
             url = getattr(source, "url")
             context = getattr(source, "context", None)
+            extra = getattr(source, "extra", {})
+            title = getattr(source, "title", "direct")
         else:
             raise TypeError(f"Expected Source instance or URL string, got {type(source)!r}")
 
         call_context = kwargs.pop("context", context)
+        call_extra = kwargs.pop("extra", extra)
+        call_player = kwargs.pop("player", getattr(source, "title", None) or title)
 
-        try:
-            return await player_registry.extract(url, http=self.http, context=call_context, **kwargs)
-        except PlayerError:
-            extra = getattr(source, "extra", {}) if (isinstance(source, Source) or hasattr(source, "extra")) else {}
-            if extra and ("std" in extra or "hd" in extra):
-                items: list[Video] = []
-                if extra.get("std"):
-                    items.append(Video(url=extra["std"], quality=480, format="mp4"))
-                if extra.get("hd"):
-                    items.append(Video(url=extra["hd"], quality=720, format="mp4"))
-                if items:
-                    return Videos(items, player=getattr(source, "title", "direct"))
-            raise
+        return await player_registry.extract(
+            url,
+            http=self.http,
+            context=call_context,
+            extra=call_extra,
+            player=call_player,
+            **kwargs,
+        )
 
     extract = extract_video
 
-    async def ongoing(self, page: int = 1) -> list[OngoingResult]:
+    async def _ongoing(self, page: int = 1) -> list[OngoingResult]:
         """Fetch ongoing releases if supported by the provider."""
-        if not self.supports_ongoing:
-            raise UnsupportedFeatureError(
-                f"Provider '{self.name}' does not support ongoing releases",
-                provider=self.name,
-                feature="ongoing",
-            )
         return await self.provider.ongoing(page=page)  # type: ignore[attr-defined]
 
-    async def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
+    async def _get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
         """Fetch anime metadata by Shikimori ID if supported by the provider."""
-        if not self.supports_shikimori:
+        return await self.provider.get_by_shikimori_id(id)  # type: ignore[attr-defined]
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "get_by_shikimori_id":
             raise UnsupportedFeatureError(
                 f"Provider '{self.name}' does not support Shikimori resolution",
                 provider=self.name,
                 feature="shikimori",
             )
-        return await self.provider.get_by_shikimori_id(id)  # type: ignore[attr-defined]
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.provider, name)
+        if name == "ongoing":
+            raise UnsupportedFeatureError(
+                f"Provider '{self.name}' does not support ongoing releases",
+                provider=self.name,
+                feature="ongoing",
+            )
+        if self.provider is not None:
+            return getattr(self.provider, name)
+        raise AttributeError(f"'BoundProvider' object has no attribute '{name}'")
 
     def __repr__(self) -> str:
         return f"<BoundProvider name={self.name!r} provider={self.provider!r}>"
@@ -696,32 +719,8 @@ class Client:
 
     async def extract_video(self, source: Union[Source, str, Any], **kwargs: Any) -> Videos:
         """Extract videos for a source using default client."""
-        if isinstance(source, Source):
-            url = source.url
-            context = source.context
-        elif isinstance(source, str):
-            url = source
-            context = kwargs.pop("context", None)
-        elif hasattr(source, "url"):
-            url = getattr(source, "url")
-            context = getattr(source, "context", None)
-        else:
-            raise TypeError(f"Expected Source instance or URL string, got {type(source)!r}")
-
-        call_context = kwargs.pop("context", context)
-        try:
-            return await player_registry.extract(url, http=self._http, context=call_context, **kwargs)
-        except PlayerError:
-            extra = getattr(source, "extra", {}) if (isinstance(source, Source) or hasattr(source, "extra")) else {}
-            if extra and ("std" in extra or "hd" in extra):
-                items: list[Video] = []
-                if extra.get("std"):
-                    items.append(Video(url=extra["std"], quality=480, format="mp4"))
-                if extra.get("hd"):
-                    items.append(Video(url=extra["hd"], quality=720, format="mp4"))
-                if items:
-                    return Videos(items, player=getattr(source, "title", "direct"))
-            raise
+        bound = BoundProvider(provider=cast(Any, None), http=self._http)
+        return await bound.extract_video(source, **kwargs)
 
     extract = extract_video
 
@@ -761,6 +760,10 @@ class SyncBoundProvider:
     def __init__(self, bound: BoundProvider, runner: BackgroundRunner) -> None:
         self._bound = bound
         self._runner = runner
+        if bound.supports_ongoing:
+            self.ongoing = self._ongoing
+        if bound.supports_shikimori:
+            self.get_by_shikimori_id = self._get_by_shikimori_id
 
     @property
     def name(self) -> str:
@@ -828,15 +831,27 @@ class SyncBoundProvider:
 
     extract = extract_video
 
-    def ongoing(self, page: int = 1) -> list[OngoingResult]:
+    def _ongoing(self, page: int = 1) -> list[OngoingResult]:
         """Fetch ongoing releases."""
         return self._runner.run(self._bound.ongoing(page=page))
 
-    def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
+    def _get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
         """Fetch anime metadata by Shikimori ID."""
         return self._runner.run(self._bound.get_by_shikimori_id(id))
 
     def __getattr__(self, name: str) -> Any:
+        if name == "get_by_shikimori_id":
+            raise UnsupportedFeatureError(
+                f"Provider '{self.name}' does not support Shikimori resolution",
+                provider=self.name,
+                feature="shikimori",
+            )
+        if name == "ongoing":
+            raise UnsupportedFeatureError(
+                f"Provider '{self.name}' does not support ongoing releases",
+                provider=self.name,
+                feature="ongoing",
+            )
         attr = getattr(self._bound, name)
         if callable(attr):
             def wrapper(*args: Any, **kwargs: Any) -> Any:
