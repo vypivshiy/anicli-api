@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+import httpx
 from attrs import define, field
 
 from anicli_api.base import (
@@ -292,22 +293,22 @@ class Source(BaseSource):
         cookies: dict | None = None,
         timeout: float | None = None,
     ) -> list[Video]:
-        target = self._v2_source
-        if target is None:
-            target = V2Source(
-                id="legacy_animevost",
-                title=self.title,
-                url=self.url,
-                episode_id=None,
-                context={},
-                extra={"std": self._std, "hd": self._hd},
-            )
-        v2 = SyncAnimeVost(client=self.http)
-        media = v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
-        return [
-            Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
-            for s in media.streams
-        ]
+        req = self._request_kwargs(headers, cookies, timeout if timeout is not None else 5.0)
+        videos: list[Video] = []
+        std_url = self._std
+        hd_url = self._hd
+        if self._v2_source is not None and self._v2_source.extra:
+            std_url = self._v2_source.extra.get("std", std_url)
+            hd_url = self._v2_source.extra.get("hd", hd_url)
+        if std_url:
+            videos.append(Video(type="mp4", quality=480, url=std_url))
+        if hd_url:
+            try:
+                if self.http.head(hd_url, follow_redirects=True, **req).is_success:
+                    videos.append(Video(type="mp4", quality=720, url=hd_url))
+            except httpx.HTTPError:
+                pass
+        return videos
 
     async def a_get_videos(
         self,
@@ -316,22 +317,23 @@ class Source(BaseSource):
         cookies: dict | None = None,
         timeout: float | None = None,
     ) -> list[Video]:
-        target = self._v2_source
-        if target is None:
-            target = V2Source(
-                id="legacy_animevost",
-                title=self.title,
-                url=self.url,
-                episode_id=None,
-                context={},
-                extra={"std": self._std, "hd": self._hd},
-            )
-        v2 = AnimeVost(async_client=self.http_async)
-        media = await v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
-        return [
-            Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
-            for s in media.streams
-        ]
+        req = self._request_kwargs(headers, cookies, timeout if timeout is not None else 5.0)
+        videos: list[Video] = []
+        std_url = self._std
+        hd_url = self._hd
+        if self._v2_source is not None and self._v2_source.extra:
+            std_url = self._v2_source.extra.get("std", std_url)
+            hd_url = self._v2_source.extra.get("hd", hd_url)
+        if std_url:
+            videos.append(Video(type="mp4", quality=480, url=std_url))
+        if hd_url:
+            try:
+                resp = await self.http_async.head(hd_url, follow_redirects=True, **req)
+                if resp.is_success:
+                    videos.append(Video(type="mp4", quality=720, url=hd_url))
+            except httpx.HTTPError:
+                pass
+        return videos
 
 
 __all__ = ["Extractor", "Search", "Ongoing", "Anime", "Episode", "Source"]

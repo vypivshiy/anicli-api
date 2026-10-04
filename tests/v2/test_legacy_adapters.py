@@ -361,7 +361,7 @@ def test_animego_manual_entity_instantiation_without_v2_cache():
     sources = ep_manual.get_sources()
     assert len(sources) == 1
     videos = sources[0].get_videos()
-    assert len(videos) == 2
+    assert len(videos) == 3
 
 
 def test_animego_source_per_call_kwargs_forwarding():

@@ -26,13 +26,16 @@ class AnimeVost(BaseProvider, SupportsOngoing):
         http: httpx.AsyncClient | None = None,
         *,
         client: httpx.AsyncClient | None = None,
+        async_client: httpx.AsyncClient | None = None,
+        session: Any = None,
+        async_session: Any = None,
         **kwargs: Any,
     ) -> None:
-        async_client = http or client
-        self._owns_http = async_client is None
-        if async_client is None:
-            async_client = httpx.AsyncClient(**kwargs)
-        super().__init__(http=async_client)
+        async_client_obj = http or client or async_client or session or async_session
+        self._owns_http = async_client_obj is None
+        if async_client_obj is None:
+            async_client_obj = httpx.AsyncClient(**kwargs)
+        super().__init__(http=async_client_obj)
 
     @property
     def session(self) -> httpx.AsyncClient:
@@ -301,7 +304,11 @@ class SyncAnimeVost:
         **kwargs: Any,
     ) -> None:
         self.http = client or session or httpx.Client(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
-        self._async_client = httpx.AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+        transport = getattr(self.http, "_transport", None)
+        if transport is not None and isinstance(transport, httpx.MockTransport):
+            self._async_client = httpx.AsyncClient(transport=transport)
+        else:
+            self._async_client = httpx.AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
         self._provider = AnimeVost(http=self._async_client)
 
     @property

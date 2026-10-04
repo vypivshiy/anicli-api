@@ -84,7 +84,7 @@ MOCK_PLAYLIST_PAYLOAD = [
 ]
 
 
-def create_mock_handler() -> Any:
+def create_mock_handler(hd_reachable: bool = True) -> Any:
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if "v1/search" in url:
@@ -107,6 +107,9 @@ def create_mock_handler() -> Any:
             if "9999" in data:
                 return httpx.Response(404, json={"error": "not found"})
             return httpx.Response(200, json=MOCK_PLAYLIST_PAYLOAD)
+
+        if "720/ep" in url:
+            return httpx.Response(200 if hd_reachable else 404)
 
         return httpx.Response(404)
 
