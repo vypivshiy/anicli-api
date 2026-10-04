@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from attrs import define, field
@@ -23,7 +22,7 @@ from anicli_api.v2.models import (
     Source as V2Source,
 )
 from anicli_api.v2.player.registry import player_registry
-from anicli_api.v2.runner import BackgroundRunner
+from anicli_api.v2.runner import BackgroundRunner, get_shared_runner
 from anicli_api.v2.source.base import BaseProvider, SupportsOngoing
 from anicli_api.v2.source.registry import provider_registry
 
@@ -52,9 +51,8 @@ class LegacySearch(BaseSearch):
         return str(self.data.get("description", ""))
 
     def get_anime(self) -> LegacyAnime:
-        if self._runner is not None and not self._runner.is_closed:
-            return self._runner.run(self.a_get_anime())
-        return asyncio.run(self.a_get_anime())
+        runner = self._runner if (self._runner is not None and not self._runner.is_closed) else get_shared_runner()
+        return runner.run(self.a_get_anime())
 
     async def a_get_anime(self) -> LegacyAnime:
         if self._provider is None:
@@ -101,9 +99,8 @@ class LegacyOngoing(BaseOngoing):
         return str(self.data.get("episode", ""))
 
     def get_anime(self) -> LegacyAnime:
-        if self._runner is not None and not self._runner.is_closed:
-            return self._runner.run(self.a_get_anime())
-        return asyncio.run(self.a_get_anime())
+        runner = self._runner if (self._runner is not None and not self._runner.is_closed) else get_shared_runner()
+        return runner.run(self.a_get_anime())
 
     async def a_get_anime(self) -> LegacyAnime:
         if self._provider is None:
@@ -156,9 +153,8 @@ class LegacyAnime(BaseAnime):
         return cast(list[str], self.data.get("genres", []))
 
     def get_episodes(self) -> list[LegacyEpisode]:
-        if self._runner is not None and not self._runner.is_closed:
-            return self._runner.run(self.a_get_episodes())
-        return asyncio.run(self.a_get_episodes())
+        runner = self._runner if (self._runner is not None and not self._runner.is_closed) else get_shared_runner()
+        return runner.run(self.a_get_episodes())
 
     async def a_get_episodes(self) -> list[LegacyEpisode]:
         if self._provider is None:
@@ -196,9 +192,8 @@ class LegacyEpisode(BaseEpisode):
         return str(self.data.get("id", self.ordinal))
 
     def get_sources(self) -> list[LegacySource]:
-        if self._runner is not None and not self._runner.is_closed:
-            return self._runner.run(self.a_get_sources())
-        return asyncio.run(self.a_get_sources())
+        runner = self._runner if (self._runner is not None and not self._runner.is_closed) else get_shared_runner()
+        return runner.run(self.a_get_sources())
 
     async def a_get_sources(self) -> list[LegacySource]:
         if self._provider is None:
@@ -266,11 +261,8 @@ class LegacySource(BaseSource):
         timeout: float | None = None,
         **kwargs: Any,
     ) -> list[V1Video]:
-        if self._runner is not None and not self._runner.is_closed:
-            return self._runner.run(
-                self.a_get_videos(headers=headers, cookies=cookies, timeout=timeout, **kwargs)
-            )
-        return asyncio.run(
+        runner = self._runner if (self._runner is not None and not self._runner.is_closed) else get_shared_runner()
+        return runner.run(
             self.a_get_videos(headers=headers, cookies=cookies, timeout=timeout, **kwargs)
         )
 
@@ -307,6 +299,7 @@ class LegacySource(BaseSource):
                     url,
                     http=self.http_async,
                     context=context,
+                    extra=extra,
                     **call_kwargs,
                 )
                 if v2_videos:
@@ -402,8 +395,8 @@ class LegacyAdapter(BaseExtractor):
             self._runner = runner
             self._owns_runner = False
         else:
-            self._runner = BackgroundRunner()
-            self._owns_runner = True
+            self._runner = get_shared_runner()
+            self._owns_runner = False
 
     @classmethod
     def from_provider(

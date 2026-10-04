@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import re
 from typing import Any, Optional, Union
 
@@ -9,6 +8,7 @@ import httpx
 from anicli_api.source.parsers.animevost_parser import AnimeVostAPI
 from anicli_api.v2.exceptions import ContentNotFoundError
 from anicli_api.v2.models import Anime, Episode, OngoingResult, SearchResult, Source
+from anicli_api.v2.runner import BackgroundRunner, get_shared_runner
 from anicli_api.v2.source.base import BaseProvider, SupportsOngoing
 from anicli_api.v2.source.registry import provider_registry
 
@@ -301,8 +301,10 @@ class SyncAnimeVost:
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
         timeout: float | httpx.Timeout | None = None,
+        runner: Optional[BackgroundRunner] = None,
         **kwargs: Any,
     ) -> None:
+        self._proxy = proxy
         self.http = client or session or httpx.Client(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
         transport = getattr(self.http, "_transport", None)
         if transport is not None and isinstance(transport, httpx.MockTransport):
@@ -310,6 +312,12 @@ class SyncAnimeVost:
         else:
             self._async_client = httpx.AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
         self._provider = AnimeVost(http=self._async_client)
+        if runner is not None:
+            self._runner = runner
+            self._owns_runner = False
+        else:
+            self._runner = get_shared_runner()
+            self._owns_runner = False
 
     @property
     def session(self) -> httpx.Client:
@@ -319,6 +327,10 @@ class SyncAnimeVost:
     def client(self) -> httpx.Client:
         return self.http
 
+    @property
+    def proxy(self) -> str | None:
+        return self._proxy
+
     def close(self) -> None:
         try:
             if hasattr(self.http, "close") and not getattr(self.http, "is_closed", False):
@@ -327,9 +339,11 @@ class SyncAnimeVost:
             pass
         try:
             if hasattr(self._async_client, "aclose") and not getattr(self._async_client, "is_closed", False):
-                asyncio.run(self._async_client.aclose())
+                self._runner.run(self._async_client.aclose())
         except Exception:
             pass
+        if self._owns_runner and not self._runner.is_closed:
+            self._runner.close()
 
     def __enter__(self) -> SyncAnimeVost:
         return self
@@ -338,19 +352,19 @@ class SyncAnimeVost:
         self.close()
 
     def search(self, query: str, page: int = 1) -> list[SearchResult]:
-        return asyncio.run(self._provider.search(query, page=page))
+        return self._runner.run(self._provider.search(query, page=page))
 
     def ongoing(self, page: int = 1, quantity: int = 30) -> list[OngoingResult]:
-        return asyncio.run(self._provider.ongoing(page=page, quantity=quantity))
+        return self._runner.run(self._provider.ongoing(page=page, quantity=quantity))
 
     def get_anime(self, target: Any) -> Anime:
-        return asyncio.run(self._provider.get_anime(target))
+        return self._runner.run(self._provider.get_anime(target))
 
     def get_episodes(self, target: Any) -> list[Episode]:
-        return asyncio.run(self._provider.get_episodes(target))
+        return self._runner.run(self._provider.get_episodes(target))
 
     def get_sources(self, target: Any) -> list[Source]:
-        return asyncio.run(self._provider.get_sources(target))
+        return self._runner.run(self._provider.get_sources(target))
 
 
 __all__ = [

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import asyncio
+import dataclasses
 import re
 from typing import Any, Optional, Union
 
@@ -28,6 +28,7 @@ from anicli_api.v2.models import (
     SearchResult,
     Source,
 )
+from anicli_api.v2.runner import BackgroundRunner, get_shared_runner
 from anicli_api.v2.source.base import (
     BaseProvider,
     SupportsOngoing,
@@ -234,7 +235,9 @@ class AnimeGo(BaseProvider, SupportsOngoing, SupportsShikimori):
                 existing = dedup_map[key]
                 prev_dub = str(existing.extra.get("dub", ""))
                 if dub_str and dub_str not in prev_dub:
-                    existing.extra["dub"] = f"{prev_dub}, {dub_str}" if prev_dub else dub_str
+                    new_extra = dict(existing.extra)
+                    new_extra["dub"] = f"{prev_dub}, {dub_str}" if prev_dub else dub_str
+                    dedup_map[key] = dataclasses.replace(existing, extra=new_extra)
             else:
                 extra = {
                     "url_path": url_path,
@@ -558,6 +561,7 @@ class SyncAnimeGo:
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
         timeout: float | httpx.Timeout | None = None,
+        runner: Optional[BackgroundRunner] = None,
         **kwargs: Any,
     ) -> None:
         self._proxy = proxy
@@ -568,6 +572,12 @@ class SyncAnimeGo:
         else:
             self._async_client = httpx.AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
         self._provider = AnimeGo(http=self._async_client, proxy=proxy)
+        if runner is not None:
+            self._runner = runner
+            self._owns_runner = False
+        else:
+            self._runner = get_shared_runner()
+            self._owns_runner = False
 
     @property
     def session(self) -> httpx.Client:
@@ -589,9 +599,11 @@ class SyncAnimeGo:
             pass
         try:
             if hasattr(self._async_client, "aclose") and not getattr(self._async_client, "is_closed", False):
-                asyncio.run(self._async_client.aclose())
+                self._runner.run(self._async_client.aclose())
         except Exception:
             pass
+        if self._owns_runner and not self._runner.is_closed:
+            self._runner.close()
 
     def __enter__(self) -> SyncAnimeGo:
         return self
@@ -600,22 +612,22 @@ class SyncAnimeGo:
         self.close()
 
     def search(self, query: str, page: int = 1) -> list[SearchResult]:
-        return asyncio.run(self._provider.search(query, page=page))
+        return self._runner.run(self._provider.search(query, page=page))
 
     def ongoing(self, page: int = 1) -> list[OngoingResult]:
-        return asyncio.run(self._provider.ongoing(page=page))
+        return self._runner.run(self._provider.ongoing(page=page))
 
     def get_anime(self, target: Any) -> Anime:
-        return asyncio.run(self._provider.get_anime(target))
+        return self._runner.run(self._provider.get_anime(target))
 
     def get_episodes(self, target: Any) -> list[Episode]:
-        return asyncio.run(self._provider.get_episodes(target))
+        return self._runner.run(self._provider.get_episodes(target))
 
     def get_sources(self, target: Any) -> list[Source]:
-        return asyncio.run(self._provider.get_sources(target))
+        return self._runner.run(self._provider.get_sources(target))
 
     def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
-        return asyncio.run(self._provider.get_by_shikimori_id(id))
+        return self._runner.run(self._provider.get_by_shikimori_id(id))
 
 
 __all__ = ["AnimeGo", "SyncAnimeGo"]

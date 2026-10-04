@@ -10,7 +10,7 @@ from anicli_api.v2.models.base import BaseDTO
 MediaFormat = Literal["mp4", "m3u8", "mpd", "audio", "webm"]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Video(BaseDTO):
     """Represents an individual playable stream with quality and format metadata."""
 
