@@ -1,131 +1,178 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
-from typing import Any, Iterator, Literal, cast
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Iterator, Literal, Optional, Union, overload
 
-from anicli_api.v2.typing import MediaExtra, MediaStreamExtra
+from anicli_api.v2.models.base import BaseDTO
 
 MediaFormat = Literal["mp4", "m3u8", "mpd", "audio", "webm"]
 
 
 @dataclass
-class MediaStream:
+class Video(BaseDTO):
     """Represents an individual playable stream with quality and format metadata."""
 
     url: str
     quality: int
-    format: MediaFormat
+    format: str
     headers: dict[str, str] = field(default_factory=dict)
-    extra: MediaStreamExtra = field(default_factory=lambda: cast(MediaStreamExtra, {}))
+    extra: dict[str, Any] = field(default_factory=dict)
 
     @property
-    def type(self) -> MediaFormat:
+    def type(self) -> str:
         """Alias for format for backward compatibility."""
         return self.format
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize stream to a pure JSON-serializable dictionary."""
-        return {
-            "url": self.url,
-            "quality": self.quality,
-            "format": self.format,
-            "headers": dict(self.headers),
-            "extra": dict(self.extra),
-        }
-
-    def to_json(self, **kwargs: Any) -> str:
-        """Serialize stream to JSON string."""
-        return json.dumps(self.to_dict(), **kwargs)
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> MediaStream:
-        """Construct a MediaStream from a dictionary."""
-        # Support both 'format' and legacy 'type'
-        fmt = data.get("format") or data.get("type", "mp4")
-        return cls(
-            url=str(data["url"]),
-            quality=int(data.get("quality", 0)),
-            format=fmt,
-            headers=dict(data.get("headers", {})),
-            extra=cast(MediaStreamExtra, dict(data.get("extra", {}))),
-        )
-
-    @classmethod
-    def from_json(cls, json_str: str, **kwargs: Any) -> MediaStream:
-        """Construct a MediaStream from a JSON string."""
-        return cls.from_dict(json.loads(json_str, **kwargs))
 
     def __str__(self) -> str:
         quality_str = f"{self.quality}p" if self.quality > 0 else "audio"
         return f"[{quality_str}] ({self.format}) {self.url}"
 
 
-@dataclass
-class Media:
-    """Container for playable video/audio streams, player headers, and metadata."""
+class Videos(Sequence[Video]):
+    """Sequence container for Video streams with convenience filtering."""
 
-    streams: list[MediaStream] = field(default_factory=list)
-    headers: dict[str, str] = field(default_factory=dict)
-    extra: MediaExtra = field(default_factory=lambda: cast(MediaExtra, {}))
+    def __init__(
+        self,
+        items: Optional[Sequence[Video]] = None,
+        *,
+        headers: Optional[dict[str, str]] = None,
+        player: Optional[str] = None,
+        extra: Optional[dict[str, Any]] = None,
+        streams: Optional[Sequence[Video]] = None,
+    ) -> None:
+        if items is None and streams is not None:
+            raw_items = streams
+        elif items is not None:
+            raw_items = items
+        else:
+            raw_items = []
+        self._items: list[Video] = list(raw_items)
+        self.headers: dict[str, str] = dict(headers or {})
+        self.player: Optional[str] = player
+        self.extra: dict[str, Any] = dict(extra or {})
+
+    @property
+    def items(self) -> list[Video]:
+        return self._items
+
+    @property
+    def streams(self) -> list[Video]:
+        return self._items
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    @overload
+    def __getitem__(self, index: int) -> Video: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Videos: ...
+
+    def __getitem__(self, index: Union[int, slice]) -> Union[Video, Videos]:
+        if isinstance(index, slice):
+            return Videos(
+                self._items[index],
+                headers=self.headers,
+                player=self.player,
+                extra=self.extra,
+            )
+        return self._items[index]
+
+    def __iter__(self) -> Iterator[Video]:
+        return iter(self._items)
+
+    def __contains__(self, item: Any) -> bool:
+        return item in self._items
+
+    def __eq__(self, other: Any) -> bool:
+        if isinstance(other, Videos):
+            return (
+                self._items == other._items
+                and self.headers == other.headers
+                and self.player == other.player
+                and self.extra == other.extra
+            )
+        if isinstance(other, (list, tuple)):
+            return self._items == list(other)
+        return False
+
+    def __repr__(self) -> str:
+        return f"Videos(items={self._items!r}, headers={self.headers!r}, player={self.player!r})"
+
+    @property
+    def best(self) -> Optional[Video]:
+        """Return the video stream with the highest quality level."""
+        if not self._items:
+            return None
+        return max(self._items, key=lambda v: v.quality)
+
+    @property
+    def worst(self) -> Optional[Video]:
+        """Return the video stream with the lowest quality level."""
+        if not self._items:
+            return None
+        return min(self._items, key=lambda v: v.quality)
+
+    def get(
+        self,
+        quality: Optional[int] = None,
+        format: Optional[str] = None,
+    ) -> Optional[Video]:
+        """Find a stream matching optional quality and/or format filters."""
+        for video in self._items:
+            if quality is not None and video.quality != quality:
+                continue
+            if format is not None and video.format != format:
+                continue
+            return video
+        return None
+
+    # Backward compatibility alias
+    get_stream = get
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize Media to a pure JSON-serializable dictionary."""
+        """Serialize Videos container to a pure JSON-serializable dictionary."""
         return {
-            "streams": [s.to_dict() for s in self.streams],
+            "items": [v.to_dict() for v in self._items],
             "headers": dict(self.headers),
+            "player": self.player,
             "extra": dict(self.extra),
         }
 
     def to_json(self, **kwargs: Any) -> str:
-        """Serialize Media to JSON string."""
+        """Serialize Videos container to a JSON string."""
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Media:
-        """Construct a Media instance from a dictionary."""
-        raw_streams = data.get("streams", [])
-        streams = [s if isinstance(s, MediaStream) else MediaStream.from_dict(s) for s in raw_streams]
+    def from_dict(cls, data: dict[str, Any]) -> Videos:
+        """Construct a Videos instance from a dictionary."""
+        raw_items = data.get("items")
+        if raw_items is None:
+            raw_items = data.get("streams", [])
+        items = [v if isinstance(v, Video) else Video.from_dict(v) for v in raw_items]
         return cls(
-            streams=streams,
+            items=items,
             headers=dict(data.get("headers", {})),
-            extra=cast(MediaExtra, dict(data.get("extra", {}))),
+            player=data.get("player"),
+            extra=dict(data.get("extra", {})),
         )
 
     @classmethod
-    def from_json(cls, json_str: str, **kwargs: Any) -> Media:
-        """Construct a Media instance from a JSON string."""
+    def from_json(cls, json_str: str, **kwargs: Any) -> Videos:
+        """Construct a Videos instance from a JSON string."""
         return cls.from_dict(json.loads(json_str, **kwargs))
 
-    def __iter__(self) -> Iterator[MediaStream]:
-        return iter(self.streams)
 
-    def __len__(self) -> int:
-        return len(self.streams)
+# Backward compatibility aliases
+MediaStream = Video
+Media = Videos
 
-    def __getitem__(self, index: int) -> MediaStream:
-        return self.streams[index]
-
-    def get_stream(
-        self,
-        quality: int | None = None,
-        format: str | None = None,
-    ) -> MediaStream | None:
-        """Find a stream matching optional quality and/or format filters."""
-        for stream in self.streams:
-            if quality is not None and stream.quality != quality:
-                continue
-            if format is not None and stream.format != format:
-                continue
-            return stream
-        return None
-
-    @property
-    def best(self) -> MediaStream | None:
-        """Return the stream with the highest quality level."""
-        if not self.streams:
-            return None
-        return max(self.streams, key=lambda s: s.quality)
-
-
-__all__ = ["MediaFormat", "MediaStream", "Media", "asdict"]
+__all__ = [
+    "Video",
+    "Videos",
+    "MediaFormat",
+    "MediaStream",
+    "Media",
+]

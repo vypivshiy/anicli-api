@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 
 class AnicliError(Exception):
@@ -15,35 +15,46 @@ class AnicliError(Exception):
         return self.message or self.__class__.__name__
 
 
-class SourceError(AnicliError):
-    """Raised when an error occurs while communicating with or extracting from a source."""
+class ProviderError(AnicliError):
+    """Raised when an error occurs while communicating with or extracting from a provider."""
 
     def __init__(
         self,
         message: str = "",
         *,
-        url: str | None = None,
-        status_code: int | None = None,
-        source: str | None = None,
+        url: Optional[str] = None,
+        status_code: Optional[int] = None,
+        provider: Optional[str] = None,
+        source: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(message, **kwargs)
         self.url = url
         self.status_code = status_code
-        self.source = source
+        self.provider = provider or source
+        self.source = self.provider
 
 
-class SourceNotFoundError(SourceError, KeyError):
-    """Raised when a requested source is not found in the source catalog."""
+# Backward compatibility alias
+SourceError = ProviderError
+
+
+class ProviderNotFoundError(ProviderError, KeyError):
+    """Raised when a requested provider is not found in the registry."""
 
     def __init__(
         self,
         message: str = "",
         *,
-        source: str | None = None,
+        provider: Optional[str] = None,
+        source: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
-        super().__init__(message, source=source, **kwargs)
+        super().__init__(message, provider=provider or source, **kwargs)
+
+
+# Backward compatibility alias
+SourceNotFoundError = ProviderNotFoundError
 
 
 class PlayerError(AnicliError):
@@ -53,8 +64,8 @@ class PlayerError(AnicliError):
         self,
         message: str = "",
         *,
-        url: str | None = None,
-        player: str | None = None,
+        url: Optional[str] = None,
+        player: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(message, **kwargs)
@@ -69,8 +80,8 @@ class ContentNotFoundError(AnicliError):
         self,
         message: str = "Content not found",
         *,
-        url: str | None = None,
-        status_code: int | None = None,
+        url: Optional[str] = None,
+        status_code: Optional[int] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(message, **kwargs)
@@ -85,9 +96,9 @@ class GeoblockedError(AnicliError):
         self,
         message: str = "Content is geoblocked",
         *,
-        url: str | None = None,
-        status_code: int | None = None,
-        region: str | None = None,
+        url: Optional[str] = None,
+        status_code: Optional[int] = None,
+        region: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(message, **kwargs)
@@ -103,9 +114,9 @@ class ProtectionBlockError(AnicliError):
         self,
         message: str = "Request blocked by bot protection or DDoS mitigation",
         *,
-        url: str | None = None,
-        status_code: int | None = None,
-        service: str | None = None,
+        url: Optional[str] = None,
+        status_code: Optional[int] = None,
+        service: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(message, **kwargs)
@@ -121,7 +132,7 @@ class ParseError(AnicliError):
         self,
         message: str = "Failed to parse content",
         *,
-        url: str | None = None,
+        url: Optional[str] = None,
         payload: Any = None,
         **kwargs: Any,
     ) -> None:
@@ -130,23 +141,12 @@ class ParseError(AnicliError):
         self.payload = payload
 
 
-class DetachedEntityError(AnicliError):
-    """Raised when invoking a bound method on a deserialized/detached entity without an active client."""
-
-    def __init__(
-        self,
-        message: str = "Entity is detached from client session. Call client.<method>(entity) instead.",
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(message, **kwargs)
-
-
 class UnsupportedFeatureError(AnicliError):
-    """Raised when attempting to use a feature not supported by the extractor (e.g. Shikimori resolution)."""
+    """Raised when attempting to use a feature not supported by the provider/extractor."""
 
     def __init__(
         self,
-        message: str = "Feature not supported by this extractor",
+        message: str = "Feature not supported",
         **kwargs: Any,
     ) -> None:
         super().__init__(message, **kwargs)
@@ -154,13 +154,14 @@ class UnsupportedFeatureError(AnicliError):
 
 __all__ = [
     "AnicliError",
+    "ProviderError",
     "SourceError",
+    "ProviderNotFoundError",
     "SourceNotFoundError",
     "PlayerError",
     "ContentNotFoundError",
     "GeoblockedError",
     "ProtectionBlockError",
     "ParseError",
-    "DetachedEntityError",
     "UnsupportedFeatureError",
 ]

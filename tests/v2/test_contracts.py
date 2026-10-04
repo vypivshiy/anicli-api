@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
 from unittest.mock import MagicMock
 
 import httpx
@@ -15,18 +17,33 @@ from anicli_api.v2.client import (
     ClientSession,
     raise_for_status,
 )
+from anicli_api.v2 import exceptions
 from anicli_api.v2.exceptions import (
     AnicliError,
     ContentNotFoundError,
-    DetachedEntityError,
     GeoblockedError,
     ParseError,
     PlayerError,
     ProtectionBlockError,
+    ProviderError,
+    ProviderNotFoundError,
     SourceError,
+    SourceNotFoundError,
     UnsupportedFeatureError,
 )
-from anicli_api.v2.models import Media, MediaStream
+from anicli_api.v2.models import (
+    Anime,
+    BaseDTO,
+    Episode,
+    Media,
+    MediaFormat,
+    MediaStream,
+    OngoingResult,
+    SearchResult,
+    Source,
+    Video,
+    Videos,
+)
 from anicli_api.v2.typing import (
     AnimeExtra,
     MediaExtra,
@@ -35,41 +52,264 @@ from anicli_api.v2.typing import (
 )
 
 
-def test_media_stream_creation_and_properties():
-    stream = MediaStream(
+# ==========================================
+# BaseDTO Generic Introspection Tests
+# ==========================================
+
+
+def test_base_dto_zero_fields():
+    """Verify BaseDTO defines no dataclass fields directly to prevent inheritance conflicts."""
+    assert not hasattr(BaseDTO, "__dataclass_fields__")
+
+
+@dataclass
+class _ChildDTO(BaseDTO):
+    name: str
+    score: int = 10
+
+
+@dataclass
+class _ParentDTO(BaseDTO):
+    title: str
+    child: Optional[_ChildDTO] = None
+    children: list[_ChildDTO] = field(default_factory=list)
+    tags: dict[str, Any] = field(default_factory=dict)
+
+
+def test_base_dto_nested_serialization_roundtrip():
+    child1 = _ChildDTO(name="Child 1", score=99)
+    child2 = _ChildDTO(name="Child 2", score=42)
+    parent = _ParentDTO(
+        title="Parent Title",
+        child=child1,
+        children=[child1, child2],
+        tags={"featured": True, "stars": 5},
+    )
+
+    data = parent.to_dict()
+    assert data == {
+        "title": "Parent Title",
+        "child": {"name": "Child 1", "score": 99},
+        "children": [
+            {"name": "Child 1", "score": 99},
+            {"name": "Child 2", "score": 42},
+        ],
+        "tags": {"featured": True, "stars": 5},
+    }
+
+    # JSON serialization
+    json_str = parent.to_json()
+    assert json.loads(json_str) == data
+
+    # Deserialization from dict
+    restored = _ParentDTO.from_dict(data)
+    assert restored == parent
+    assert isinstance(restored.child, _ChildDTO)
+    assert all(isinstance(c, _ChildDTO) for c in restored.children)
+
+    # Deserialization from JSON
+    restored_json = _ParentDTO.from_json(json_str)
+    assert restored_json == parent
+
+
+def test_base_dto_from_dict_ignores_unknown_keys():
+    data = {
+        "title": "Clean Title",
+        "child": {"name": "Sub", "score": 10, "unknown_sub_field": 123},
+        "unknown_root_field": "ignored",
+        "_client": "ignored_client",
+    }
+    restored = _ParentDTO.from_dict(data)
+    assert restored.title == "Clean Title"
+    assert restored.child == _ChildDTO(name="Sub", score=10)
+    assert not hasattr(restored, "unknown_root_field")
+    assert not hasattr(restored, "_client")
+
+
+def test_base_dto_from_dict_defaults_and_errors():
+    # Uses default for score
+    child = _ChildDTO.from_dict({"name": "Solo"})
+    assert child.name == "Solo"
+    assert child.score == 10
+
+    # Missing required argument raises TypeError
+    with pytest.raises(TypeError):
+        _ChildDTO.from_dict({})
+
+    # Non-dict argument raises TypeError
+    with pytest.raises(TypeError):
+        _ChildDTO.from_dict(["not", "a", "dict"])  # type: ignore[arg-type]
+
+
+# ==========================================
+# Pure DTO Model Tests
+# ==========================================
+
+
+def test_search_result_dto():
+    res = SearchResult(
+        id="anime-123",
+        title="Steins;Gate",
+        url="https://example.com/anime/steins-gate",
+        thumbnail="https://example.com/thumb.jpg",
+        description="Time travel mystery",
+        extra={"year": 2011},
+    )
+    assert res.id == "anime-123"
+    assert res.title == "Steins;Gate"
+    assert res.url == "https://example.com/anime/steins-gate"
+    assert res.thumbnail == "https://example.com/thumb.jpg"
+    assert res.description == "Time travel mystery"
+    assert res.extra == {"year": 2011}
+    assert str(res) == "Steins;Gate"
+
+    # Verify Active Record removal
+    assert not hasattr(res, "_client")
+    assert not hasattr(res, "get_anime")
+
+    # Roundtrip serialization
+    data = res.to_dict()
+    assert asdict(res) == data
+    restored = SearchResult.from_dict(data)
+    assert restored == res
+    assert SearchResult.from_json(res.to_json()) == res
+
+
+def test_ongoing_result_dto():
+    ongoing = OngoingResult(
+        id="ongoing-456",
+        title="Frieren",
+        url="https://example.com/anime/frieren",
+    )
+    assert ongoing.id == "ongoing-456"
+    assert ongoing.title == "Frieren"
+    assert ongoing.thumbnail is None
+    assert ongoing.description is None
+    assert ongoing.extra == {}
+    assert str(ongoing) == "Frieren"
+
+    # Verify Active Record removal
+    assert not hasattr(ongoing, "_client")
+    assert not hasattr(ongoing, "get_anime")
+
+    # Roundtrip serialization
+    data = ongoing.to_dict()
+    assert OngoingResult.from_dict(data) == ongoing
+    assert OngoingResult.from_json(ongoing.to_json()) == ongoing
+
+
+def test_anime_dto():
+    anime = Anime(
+        id="title-789",
+        title="Fullmetal Alchemist",
+        url="https://example.com/anime/fma",
+        thumbnail="https://example.com/fma.jpg",
+        description="Two brothers search for Philosopher's stone",
+        genres=["Action", "Adventure", "Drama"],
+        extra={"rating": 9.1},
+    )
+    assert anime.id == "title-789"
+    assert anime.title == "Fullmetal Alchemist"
+    assert anime.genres == ["Action", "Adventure", "Drama"]
+    assert anime.extra == {"rating": 9.1}
+    assert str(anime) == "Fullmetal Alchemist"
+
+    # Verify Active Record removal
+    assert not hasattr(anime, "_client")
+    assert not hasattr(anime, "get_episodes")
+
+    # Roundtrip serialization
+    data = anime.to_dict()
+    assert Anime.from_dict(data) == anime
+    assert Anime.from_json(anime.to_json()) == anime
+
+
+def test_episode_dto():
+    ep = Episode(
+        id="ep-1",
+        title="To You, in 2000 Years",
+        ordinal=1,
+        anime_id="title-789",
+        extra={"duration": 1420},
+    )
+    assert ep.id == "ep-1"
+    assert ep.title == "To You, in 2000 Years"
+    assert ep.ordinal == 1
+    assert ep.anime_id == "title-789"
+    assert ep.extra == {"duration": 1420}
+    assert str(ep) == "[1] To You, in 2000 Years"
+
+    # Verify Active Record removal
+    assert not hasattr(ep, "_client")
+    assert not hasattr(ep, "get_sources")
+
+    # Roundtrip serialization
+    data = ep.to_dict()
+    assert Episode.from_dict(data) == ep
+    assert Episode.from_json(ep.to_json()) == ep
+
+
+def test_source_dto():
+    src = Source(
+        id="src-1",
+        title="Kodik (Sub)",
+        url="https://kodik.info/seria/123/456/720p",
+        episode_id="ep-1",
+        context={"referer": "https://animego.me/", "headers": {"User-Agent": "test"}},
+        extra={"translation_id": 610},
+    )
+    assert src.id == "src-1"
+    assert src.title == "Kodik (Sub)"
+    assert src.url == "https://kodik.info/seria/123/456/720p"
+    assert src.episode_id == "ep-1"
+    assert src.context == {"referer": "https://animego.me/", "headers": {"User-Agent": "test"}}
+    assert src.extra == {"translation_id": 610}
+    assert str(src) == "[Kodik (Sub)] https://kodik.info/seria/123/456/720p"
+
+    # Verify Active Record removal
+    assert not hasattr(src, "_client")
+    assert not hasattr(src, "get_media")
+
+    # Roundtrip serialization
+    data = src.to_dict()
+    assert Source.from_dict(data) == src
+    assert Source.from_json(src.to_json()) == src
+
+
+def test_video_dto_creation_and_properties():
+    video = Video(
         url="https://example.com/video.m3u8",
         quality=720,
         format="m3u8",
         headers={"referer": "https://example.com/"},
         extra={"resolution": "1280x720"},
     )
-    assert stream.url == "https://example.com/video.m3u8"
-    assert stream.quality == 720
-    assert stream.format == "m3u8"
-    assert stream.type == "m3u8"
-    assert stream.headers == {"referer": "https://example.com/"}
-    assert stream.extra == {"resolution": "1280x720"}
-    assert "[720p] (m3u8)" in str(stream)
+    assert video.url == "https://example.com/video.m3u8"
+    assert video.quality == 720
+    assert video.format == "m3u8"
+    assert video.type == "m3u8"  # Backward compatibility alias
+    assert video.headers == {"referer": "https://example.com/"}
+    assert video.extra == {"resolution": "1280x720"}
+    assert "[720p] (m3u8)" in str(video)
+
+    # Audio stream representation
+    audio = Video(url="https://example.com/audio.mp3", quality=0, format="audio")
+    assert "[audio] (audio)" in str(audio)
+
+    # MediaStream backward compatibility alias
+    assert MediaStream is Video
+    assert MediaFormat is not None
 
 
-def test_media_stream_audio_representation():
-    stream = MediaStream(
-        url="https://example.com/audio.mp3",
-        quality=0,
-        format="audio",
-    )
-    assert "[audio] (audio)" in str(stream)
-
-
-def test_media_stream_dict_and_json_serialization():
-    stream = MediaStream(
+def test_video_serialization_and_legacy_type():
+    video = Video(
         url="https://example.com/video.mp4",
         quality=1080,
         format="mp4",
         headers={"User-Agent": "test-agent"},
         extra={"codec": "h264"},
     )
-    data = stream.to_dict()
+    data = video.to_dict()
     assert data == {
         "url": "https://example.com/video.mp4",
         "quality": 1080,
@@ -77,82 +317,189 @@ def test_media_stream_dict_and_json_serialization():
         "headers": {"User-Agent": "test-agent"},
         "extra": {"codec": "h264"},
     }
+    assert asdict(video) == data
+    assert Video.from_dict(data) == video
+    assert Video.from_json(video.to_json()) == video
 
-    # Verify standard dataclass asdict
-    assert asdict(stream) == data
-
-    # Verify JSON serialization
-    json_str = stream.to_json()
-    assert json.loads(json_str) == data
-
-    # Round-trip deserialization
-    recreated = MediaStream.from_dict(data)
-    assert recreated == stream
-
-    recreated_from_json = MediaStream.from_json(json_str)
-    assert recreated_from_json == stream
-
-
-def test_media_creation_defaults_and_helpers():
-    media = Media()
-    assert media.streams == []
-    assert media.headers == {}
-    assert media.extra == {}
-    assert len(media) == 0
-    assert list(media) == []
-    assert media.best is None
-    assert media.get_stream(720) is None
+    # Legacy dictionary with 'type' key instead of 'format'
+    legacy_data = {
+        "url": "https://example.com/video.mp4",
+        "quality": 1080,
+        "type": "mp4",
+    }
+    restored_legacy = Video.from_dict(legacy_data)
+    assert restored_legacy.url == "https://example.com/video.mp4"
+    assert restored_legacy.quality == 1080
+    assert restored_legacy.format == "mp4"
 
 
-def test_media_iteration_indexing_and_best():
-    s1 = MediaStream(url="https://example.com/360.m3u8", quality=360, format="m3u8")
-    s2 = MediaStream(url="https://example.com/720.m3u8", quality=720, format="m3u8")
-    s3 = MediaStream(url="https://example.com/1080.m3u8", quality=1080, format="m3u8")
-
-    media = Media(streams=[s1, s2, s3], headers={"Referer": "https://example.com/"})
-    assert len(media) == 3
-    assert media[0] == s1
-    assert media[2] == s3
-    assert list(media) == [s1, s2, s3]
-    assert media.best == s3
-    assert media.get_stream(quality=720) == s2
-    assert media.get_stream(format="m3u8") == s1
-    assert media.get_stream(quality=480) is None
+# ==========================================
+# Videos Sequence Container Tests
+# ==========================================
 
 
-def test_media_dict_and_json_serialization():
-    s1 = MediaStream(url="https://example.com/360.mp4", quality=360, format="mp4")
-    s2 = MediaStream(url="https://example.com/720.mp4", quality=720, format="mp4")
-    media = Media(
-        streams=[s1, s2],
+def test_videos_container_sequence_compliance():
+    assert issubclass(Videos, Sequence)
+
+    videos = Videos()
+    assert len(videos) == 0
+    assert list(videos) == []
+    assert videos.headers == {}
+    assert videos.player is None
+    assert videos.extra == {}
+    assert videos.best is None
+    assert videos.worst is None
+    assert videos.get(720) is None
+
+
+def test_videos_container_operations_and_properties():
+    v1 = Video(url="https://example.com/360.mp4", quality=360, format="mp4")
+    v2 = Video(url="https://example.com/720.m3u8", quality=720, format="m3u8")
+    v3 = Video(url="https://example.com/1080.mp4", quality=1080, format="mp4")
+
+    videos = Videos(
+        [v1, v2, v3],
+        headers={"Referer": "https://example.com/"},
+        player="kodik",
+    )
+
+    # Sequence operations
+    assert len(videos) == 3
+    assert videos[0] == v1
+    assert videos[2] == v3
+    assert list(videos) == [v1, v2, v3]
+    assert v2 in videos
+    assert Video(url="other", quality=0, format="mp4") not in videos
+
+    # Slicing returns a Videos container preserving headers & player
+    sliced = videos[1:]
+    assert isinstance(sliced, Videos)
+    assert len(sliced) == 2
+    assert sliced[0] == v2
+    assert sliced[1] == v3
+    assert sliced.headers == {"Referer": "https://example.com/"}
+    assert sliced.player == "kodik"
+
+    # Properties and filtering
+    assert videos.best == v3
+    assert videos.worst == v1
+    assert videos.get(720) == v2
+    assert videos.get(format="m3u8") == v2
+    assert videos.get(1080, "mp4") == v3
+    assert videos.get(480) is None
+    assert videos.get_stream(720) == v2  # Legacy alias
+
+    # Compatibility properties
+    assert videos.items == [v1, v2, v3]
+    assert videos.streams == [v1, v2, v3]
+    assert videos.headers == {"Referer": "https://example.com/"}
+    assert videos.player == "kodik"
+
+    # Equality
+    assert videos == Videos([v1, v2, v3], headers={"Referer": "https://example.com/"}, player="kodik")
+    assert videos == [v1, v2, v3]
+
+
+def test_videos_container_serialization_and_legacy_streams():
+    v1 = Video(url="https://example.com/360.mp4", quality=360, format="mp4")
+    v2 = Video(url="https://example.com/720.mp4", quality=720, format="mp4")
+    videos = Videos(
+        [v1, v2],
         headers={"referer": "https://example.com"},
+        player="animevost",
         extra={"subtitles": [{"lang": "ru", "url": "https://example.com/sub.vtt"}]},
     )
 
-    data = media.to_dict()
+    data = videos.to_dict()
     assert data["headers"] == {"referer": "https://example.com"}
-    assert len(data["streams"]) == 2
-    assert data["streams"][0]["quality"] == 360
-    assert data["streams"][1]["quality"] == 720
+    assert data["player"] == "animevost"
+    assert len(data["items"]) == 2
+    assert data["items"][0]["quality"] == 360
+    assert data["items"][1]["quality"] == 720
     assert data["extra"]["subtitles"][0]["lang"] == "ru"
 
-    # Dataclass asdict equality
-    assert asdict(media) == data
+    # Round trip
+    restored = Videos.from_dict(data)
+    assert restored == videos
+    assert Videos.from_json(videos.to_json()) == videos
 
-    # Clean JSON serialization
-    json_str = media.to_json()
-    assert json.loads(json_str) == data
+    # Legacy dictionary containing 'streams' instead of 'items'
+    legacy_data = {
+        "streams": [v1.to_dict(), v2.to_dict()],
+        "headers": {"referer": "https://example.com"},
+    }
+    restored_legacy = Videos.from_dict(legacy_data)
+    assert len(restored_legacy) == 2
+    assert restored_legacy[0] == v1
+    assert restored_legacy[1] == v2
 
-    # Round trip deserialization
-    recreated = Media.from_dict(data)
-    assert recreated.headers == media.headers
-    assert len(recreated.streams) == 2
-    assert recreated.streams[0] == s1
-    assert recreated.streams[1] == s2
+    # Media backward compatibility alias
+    assert Media is Videos
 
-    from_json_recreated = Media.from_json(json_str)
-    assert from_json_recreated.headers == media.headers
-    assert from_json_recreated.streams == media.streams
+
+# ==========================================
+# Exception Hierarchy and Payload Tests
+# ==========================================
+
+
+def test_exceptions_hierarchy():
+    assert issubclass(ProviderError, AnicliError)
+    assert SourceError is ProviderError
+    assert issubclass(ProviderNotFoundError, ProviderError)
+    assert SourceNotFoundError is ProviderNotFoundError
+    assert issubclass(PlayerError, AnicliError)
+    assert issubclass(ContentNotFoundError, AnicliError)
+    assert issubclass(GeoblockedError, AnicliError)
+    assert issubclass(ProtectionBlockError, AnicliError)
+    assert issubclass(ParseError, AnicliError)
+    assert issubclass(UnsupportedFeatureError, AnicliError)
+
+    # Verify DetachedEntityError was completely removed
+    assert not hasattr(exceptions, "DetachedEntityError")
+
+
+def test_exceptions_payloads_and_messages():
+    err_prov = ProviderError("Failed request", url="https://example.com/api", status_code=500, provider="animevost")
+    assert err_prov.url == "https://example.com/api"
+    assert err_prov.status_code == 500
+    assert err_prov.provider == "animevost"
+    assert err_prov.source == "animevost"  # Synchronized alias
+    assert str(err_prov) == "Failed request"
+
+    err_source = SourceError("Source fail", source="animego")
+    assert err_source.source == "animego"
+    assert err_source.provider == "animego"
+
+    err_not_found_prov = ProviderNotFoundError("Provider missing", provider="unknown")
+    assert err_not_found_prov.provider == "unknown"
+    assert isinstance(err_not_found_prov, KeyError)
+
+    err_player = PlayerError("Kodik failure", url="https://kodik.info", player="kodik")
+    assert err_player.player == "kodik"
+    assert err_player.url == "https://kodik.info"
+
+    err_not_found = ContentNotFoundError("Episode missing", url="https://example.com/ep/1", status_code=404)
+    assert err_not_found.status_code == 404
+
+    err_geo = GeoblockedError("Region blocked", url="https://example.com", status_code=451, region="RU")
+    assert err_geo.region == "RU"
+    assert err_geo.status_code == 451
+
+    err_protect = ProtectionBlockError(
+        "Blocked by cloudflare", url="https://example.com", status_code=403, service="cloudflare"
+    )
+    assert err_protect.service == "cloudflare"
+
+    err_parse = ParseError("Invalid JSON", url="https://example.com/data", payload="<html>")
+    assert err_parse.payload == "<html>"
+
+    err_unsupported = UnsupportedFeatureError("Shikimori resolution not supported")
+    assert "Shikimori" in str(err_unsupported)
+
+
+# ==========================================
+# Typing and Client Session Tests
+# ==========================================
 
 
 def test_typing_definitions():
@@ -187,48 +534,6 @@ def test_typing_definitions():
         "genres": ["Action", "Fantasy"],
     }
     assert a_extra["shikimori_id"] == 356
-
-
-def test_exceptions_hierarchy():
-    assert issubclass(SourceError, AnicliError)
-    assert issubclass(PlayerError, AnicliError)
-    assert issubclass(ContentNotFoundError, AnicliError)
-    assert issubclass(GeoblockedError, AnicliError)
-    assert issubclass(ProtectionBlockError, AnicliError)
-    assert issubclass(ParseError, AnicliError)
-    assert issubclass(DetachedEntityError, AnicliError)
-    assert issubclass(UnsupportedFeatureError, AnicliError)
-
-
-def test_exceptions_payloads_and_messages():
-    err_source = SourceError("Failed request", url="https://example.com/api", status_code=500, source="animevost")
-    assert err_source.url == "https://example.com/api"
-    assert err_source.status_code == 500
-    assert err_source.source == "animevost"
-    assert str(err_source) == "Failed request"
-
-    err_player = PlayerError("Kodik failure", url="https://kodik.info", player="kodik")
-    assert err_player.player == "kodik"
-    assert err_player.url == "https://kodik.info"
-
-    err_not_found = ContentNotFoundError("Episode missing", url="https://example.com/ep/1", status_code=404)
-    assert err_not_found.status_code == 404
-
-    err_geo = GeoblockedError("Region blocked", url="https://example.com", status_code=451, region="RU")
-    assert err_geo.region == "RU"
-    assert err_geo.status_code == 451
-
-    err_protect = ProtectionBlockError("Blocked by cloudflare", url="https://example.com", status_code=403, service="cloudflare")
-    assert err_protect.service == "cloudflare"
-
-    err_parse = ParseError("Invalid JSON", url="https://example.com/data", payload="<html>")
-    assert err_parse.payload == "<html>"
-
-    err_detached = DetachedEntityError()
-    assert "detached" in str(err_detached).lower()
-
-    err_unsupported = UnsupportedFeatureError("Shikimori resolution not supported")
-    assert "Shikimori" in str(err_unsupported)
 
 
 def test_client_session_lifecycle_and_ownership():
@@ -367,7 +672,10 @@ def test_raise_for_status_mappings():
     assert exc_info.value.service == "cloudflare"
 
     # 200 with unbypassed Anubis challenge markers
-    anubis_html = f"<html><body><script {ANUBIS_CHALLENGE_MARKERS[0]}></script><script {ANUBIS_CHALLENGE_MARKERS[1]}></script></body></html>"
+    anubis_html = (
+        f"<html><body><script {ANUBIS_CHALLENGE_MARKERS[0]}></script>"
+        f"<script {ANUBIS_CHALLENGE_MARKERS[1]}></script></body></html>"
+    )
     resp_anubis = httpx.Response(
         200,
         headers={"Content-Type": "text/html"},

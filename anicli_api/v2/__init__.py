@@ -11,11 +11,12 @@ from anicli_api.v2.client import (
 from anicli_api.v2.exceptions import (
     AnicliError,
     ContentNotFoundError,
-    DetachedEntityError,
     GeoblockedError,
     ParseError,
     PlayerError,
     ProtectionBlockError,
+    ProviderError,
+    ProviderNotFoundError,
     SourceError,
     SourceNotFoundError,
     UnsupportedFeatureError,
@@ -30,6 +31,7 @@ from anicli_api.v2.meta import (
 )
 from anicli_api.v2.models import (
     Anime,
+    BaseDTO,
     Episode,
     Media,
     MediaFormat,
@@ -37,6 +39,8 @@ from anicli_api.v2.models import (
     OngoingResult,
     SearchResult,
     Source,
+    Video,
+    Videos,
     asdict,
 )
 from anicli_api.v2.player import (
@@ -67,24 +71,28 @@ from anicli_api.v2.typing import (
 __all__ = [
     # Exceptions
     "AnicliError",
+    "ProviderError",
     "SourceError",
+    "ProviderNotFoundError",
     "SourceNotFoundError",
     "PlayerError",
     "ContentNotFoundError",
     "GeoblockedError",
     "ProtectionBlockError",
     "ParseError",
-    "DetachedEntityError",
     "UnsupportedFeatureError",
     # Models
-    "Media",
-    "MediaStream",
-    "MediaFormat",
+    "BaseDTO",
     "SearchResult",
     "OngoingResult",
     "Anime",
     "Episode",
     "Source",
+    "Video",
+    "Videos",
+    "Media",
+    "MediaStream",
+    "MediaFormat",
     "asdict",
     # Typing
     "MediaStreamExtra",
