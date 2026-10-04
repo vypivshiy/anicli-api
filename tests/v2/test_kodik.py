@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import socket
+from typing import Any, Optional
 
 import httpx
 import pytest
@@ -12,10 +14,16 @@ from anicli_api.v2.exceptions import (
     PlayerError,
     ProtectionBlockError,
 )
-from anicli_api.v2.models import Media
-from anicli_api.v2.player.base import BasePlayerExtractor
+from anicli_api.v2.models import Videos
+from anicli_api.v2.player.base import BasePlayer, BasePlayerExtractor
 from anicli_api.v2.player.kodik import Kodik
-from anicli_api.v2.player.registry import PlayerRegistry, default_registry
+from anicli_api.v2.player.registry import (
+    PlayerRegistry,
+    default_registry,
+    extract,
+    player_registry,
+    resolve,
+)
 
 MOCK_HTML_PAGE = """
 <html>
@@ -54,7 +62,9 @@ def test_kodik_url_rules():
     ]
     for url in valid_urls:
         assert Kodik.matches_url(url), f"Failed to match valid url: {url}"
-        assert Kodik == url
+        assert Kodik.match(url), f"Failed to match valid url via match(): {url}"
+        # Metaclass operator hack Player == url must be removed
+        assert not (Kodik == url)
 
     invalid_urls = [
         "https://anilibria.tv/release/some-title.html",
@@ -75,55 +85,59 @@ def test_kodik_url_rules():
     )
 
 
-def test_hybrid_method_abstract_class_behavior():
-    with pytest.raises(TypeError) as exc_info:
-        BasePlayerExtractor.extract("https://kodikplayer.com/seria/1/a/720p")
-    assert "abstract class" in str(exc_info.value)
-    assert "BasePlayerExtractor" in str(exc_info.value)
+def test_base_player_abstract():
+    with pytest.raises(TypeError):
+        BasePlayer()  # type: ignore[abstract]
 
+    class IncompletePlayer(BasePlayer):
+        rule = r"https://incomplete\.com/.*"
 
-@pytest.mark.asyncio
-async def test_hybrid_method_abstract_class_async_behavior():
-    with pytest.raises(TypeError) as exc_info:
-        await BasePlayerExtractor.async_extract("https://kodikplayer.com/seria/1/a/720p")
-    assert "abstract class" in str(exc_info.value)
-    assert "BasePlayerExtractor" in str(exc_info.value)
+    with pytest.raises(TypeError):
+        IncompletePlayer()  # type: ignore[abstract]
+
+    assert BasePlayerExtractor is BasePlayer
 
 
 def test_player_registry():
     # Verify Kodik in default registry
-    resolved = default_registry.resolve("https://kodikplayer.com/seria/123/abc/720p")
-    assert resolved is Kodik
+    test_url = "https://kodikplayer.com/seria/123/abc/720p"
+    assert default_registry.resolve(test_url) is Kodik
+    assert player_registry.resolve(test_url) is Kodik
+    assert resolve(test_url) is Kodik
 
     with pytest.raises(PlayerError) as exc_info:
-        default_registry.resolve("https://unknown-player.com/video/123")
+        player_registry.resolve("https://unknown-player.com/video/123")
     assert "No player extractor found" in str(exc_info.value)
 
     # Test custom registry
     reg = PlayerRegistry()
 
-    class CustomPlayer(BasePlayerExtractor):
-        URL_RULE = r"https://customplayer\.org/play/\d+"
+    class CustomPlayer(BasePlayer):
+        rule = r"https://customplayer\.org/play/\d+"
 
-        def _extract(self, url: str, *, context=None, **kwargs):
-            return Media(headers={"custom": "1"})
-
-        async def _async_extract(self, url: str, *, context=None, **kwargs):
-            return Media(headers={"custom": "async"})
+        async def extract(
+            self,
+            url: str,
+            http: httpx.AsyncClient,
+            context: Optional[dict[str, Any]] = None,
+            **kwargs: Any,
+        ) -> Videos:
+            return Videos(headers={"custom": "async"})
 
     reg.register(CustomPlayer)
     assert reg.resolve("https://customplayer.org/play/42") is CustomPlayer
 
     # Register via decorator
     @reg.register(r"https://another\.net/\w+")
-    class AnotherPlayer(BasePlayerExtractor):
-        URL_RULE = r"https://another\.net/\w+"
-
-        def _extract(self, url: str, *, context=None, **kwargs):
-            return Media()
-
-        async def _async_extract(self, url: str, *, context=None, **kwargs):
-            return Media()
+    class AnotherPlayer(BasePlayer):
+        async def extract(
+            self,
+            url: str,
+            http: httpx.AsyncClient,
+            context: Optional[dict[str, Any]] = None,
+            **kwargs: Any,
+        ) -> Videos:
+            return Videos()
 
     assert reg.resolve("https://another.net/video") is AnotherPlayer
 
@@ -133,7 +147,8 @@ def test_player_registry():
         reg.resolve("https://customplayer.org/play/42")
 
 
-def test_kodik_mocked_sync_extraction():
+@pytest.mark.asyncio
+async def test_kodik_mocked_async_extraction():
     Kodik._CACHED_API_PATH = None
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -156,26 +171,29 @@ def test_kodik_mocked_sync_extraction():
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
-    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
-    kodik = Kodik(client=mock_client)
-    media = kodik.extract("https://kodikplayer.com/seria/123/abc/720p")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        kodik = Kodik()
+        videos = await kodik.extract("https://kodikplayer.com/seria/123/abc/720p", http=mock_client)
 
-    assert isinstance(media, Media)
-    assert len(media.streams) == 3
-    assert [s.quality for s in media.streams] == [360, 480, 720]
-    assert all(s.format == "m3u8" for s in media.streams)
-    # Check 720p link replaced /480.mp4: with /720.mp4:
-    assert "/720.mp4:" in media.streams[2].url
-    assert media.headers == {"referer": "https://kodikplayer.com/"}
-    assert media.best == media.streams[2]
-    mock_client.close()
+        assert isinstance(videos, Videos)
+        assert len(videos) == 3
+        assert [v.quality for v in videos] == [360, 480, 720]
+        assert all(v.format == "m3u8" for v in videos)
+        # Check 720p link replaced /480.mp4: with /720.mp4:
+        assert "/720.mp4:" in videos[2].url
+        assert videos.headers == {"referer": "https://kodikplayer.com/"}
+        assert videos.player == "kodik"
+        assert videos.best == videos[2]
+        assert videos.worst == videos[0]
+        assert videos.get(quality=480) is not None
+        assert videos.get(quality=480).quality == 480
+        assert videos.get(quality=1080) is None
 
 
-@pytest.mark.asyncio
-async def test_kodik_mocked_async_extraction():
+def test_kodik_sync_with_asyncio_run():
     Kodik._CACHED_API_PATH = None
 
-    async def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if "player.min.js" in url:
             return httpx.Response(200, text=MOCK_JS_SCRIPT)
@@ -184,31 +202,26 @@ async def test_kodik_mocked_async_extraction():
                 200,
                 json={
                     "links": {
-                        "360": [{"src": "https://cdn.example.com/360.mp4:hls:manifest.m3u8"}],
-                        "720": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}],
+                        "720": [{"src": "https://cdn.example.com/720.mp4:hls:manifest.m3u8"}]
                     }
                 },
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
-    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    kodik = Kodik(async_client=mock_client)
+    async def _run() -> Videos:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await Kodik().extract("https://kodikplayer.com/seria/123/abc/720p", http=client)
 
-    # Test async_extract
-    media = await kodik.async_extract("https://kodikplayer.com/seria/123/abc/720p")
-    assert len(media.streams) == 2
-    assert media.streams[0].quality == 360
-    assert media.streams[1].quality == 720
-
-    # Test a_extract alias
-    media_alias = await kodik.a_extract("https://kodikplayer.com/seria/123/abc/720p")
-    assert len(media_alias.streams) == 2
-    await mock_client.aclose()
+    videos = asyncio.run(_run())
+    assert len(videos) == 1
+    assert videos.best is not None
+    assert videos.best.quality == 720
 
 
-def test_kodik_source_context_forwarding():
+@pytest.mark.asyncio
+async def test_kodik_source_context_forwarding():
     Kodik._CACHED_API_PATH = None
-    captured_page_headers = {}
+    captured_page_headers: dict[str, str] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -228,29 +241,29 @@ def test_kodik_source_context_forwarding():
         captured_page_headers = dict(request.headers)
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
-    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
-    kodik = Kodik(client=mock_client)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        kodik = Kodik()
+        context = {
+            "referer": "https://animego.me/anime/123",
+            "origin": "https://animego.me",
+            "user_agent": "CustomTestAgent/1.0",
+            "cookies": {"session": "token_abc"},
+        }
 
-    context = {
-        "referer": "https://animego.me/anime/123",
-        "origin": "https://animego.me",
-        "user_agent": "CustomTestAgent/1.0",
-        "cookies": {"session": "token_abc"},
-    }
-
-    media = kodik.extract(
-        "https://kodikplayer.com/seria/123/abc/720p",
-        context=context,
-    )
-    assert len(media.streams) == 1
-    assert captured_page_headers["referer"] == "https://animego.me/anime/123"
-    assert captured_page_headers["origin"] == "https://animego.me"
-    assert captured_page_headers["user-agent"] == "CustomTestAgent/1.0"
-    assert "token_abc" in captured_page_headers.get("cookie", "")
-    mock_client.close()
+        videos = await kodik.extract(
+            "https://kodikplayer.com/seria/123/abc/720p",
+            http=mock_client,
+            context=context,
+        )
+        assert len(videos) == 1
+        assert captured_page_headers["referer"] == "https://animego.me/anime/123"
+        assert captured_page_headers["origin"] == "https://animego.me"
+        assert captured_page_headers["user-agent"] == "CustomTestAgent/1.0"
+        assert "token_abc" in captured_page_headers.get("cookie", "")
 
 
-def test_kodik_registry_dispatch_sync_and_async():
+@pytest.mark.asyncio
+async def test_kodik_registry_dispatch():
     Kodik._CACHED_API_PATH = None
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -268,78 +281,81 @@ def test_kodik_registry_dispatch_sync_and_async():
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
-    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
-    media = default_registry.extract(
-        "https://kodikplayer.com/seria/123/abc/720p",
-        client=mock_client,
-    )
-    assert len(media.streams) == 1
-    assert media.streams[0].quality == 480
-    mock_client.close()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        url = "https://kodikplayer.com/seria/123/abc/720p"
+
+        # Via player_registry.extract
+        videos = await player_registry.extract(url, http=mock_client)
+        assert len(videos) == 1
+        assert videos[0].quality == 480
+
+        # Via module helper extract
+        videos2 = await extract(url, http=mock_client)
+        assert len(videos2) == 1
+        assert videos2[0].quality == 480
 
 
-def test_kodik_error_scenarios():
+@pytest.mark.asyncio
+async def test_kodik_error_scenarios():
+    url = "https://kodikplayer.com/seria/123/abc/720p"
+    kodik = Kodik()
+
     # 1. 404 Video Not Found
-    def handler_404(_request):
+    def handler_404(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, text="Not Found")
 
-    with pytest.raises(ContentNotFoundError) as exc_info:
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_404))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
-    assert exc_info.value.status_code == 404
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_404)) as client:
+        with pytest.raises(ContentNotFoundError) as exc_info:
+            await kodik.extract(url, http=client)
+        assert exc_info.value.status_code == 404
 
     # 2. 200 with 'Видео не найдено'
-    def handler_deleted(_request):
+    def handler_deleted(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text='<html><div class="message">Видео не найдено</div></html>')
 
-    with pytest.raises(ContentNotFoundError):
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_deleted))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_deleted)) as client:
+        with pytest.raises(ContentNotFoundError):
+            await kodik.extract(url, http=client)
 
-    # 3. Geoblocked
-    def handler_geo(_request):
+    # 3. Geoblocked 451 / Russian warning text
+    def handler_geo(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="<html><p>Видео заблокировано в вашей стране</p></html>")
 
-    with pytest.raises(GeoblockedError):
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_geo))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_geo)) as client:
+        with pytest.raises(GeoblockedError):
+            await kodik.extract(url, http=client)
 
     # 4. Lowlevel 500 error
-    def handler_lowlevel(_request):
+    def handler_lowlevel(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="An unhandled lowlevel error occurred")
 
-    with pytest.raises(PlayerError):
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_lowlevel))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_lowlevel)) as client:
+        with pytest.raises(PlayerError):
+            await kodik.extract(url, http=client)
 
     # 5. Protection 403
-    def handler_protect(_request):
+    def handler_protect(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, headers={"Server": "cloudflare"}, text="Forbidden")
 
-    with pytest.raises(ProtectionBlockError):
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_protect))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_protect)) as client:
+        with pytest.raises(ProtectionBlockError) as exc_info_protect:
+            await kodik.extract(url, http=client)
+        assert exc_info_protect.value.status_code == 403
 
     # 6. Corrupted HTML causing ParseError
-    def handler_corrupt(_request):
+    def handler_corrupt(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="<html><body>No scripts here</body></html>")
 
-    with pytest.raises(ParseError):
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_corrupt))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_corrupt)) as client:
+        with pytest.raises(ParseError):
+            await kodik.extract(url, http=client)
 
     # 7. Cache manifest error in API POST
     Kodik._CACHED_API_PATH = "/ftor"
 
     def handler_manifest(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if "/ftor" in url:
+        req_url = str(request.url)
+        if "/ftor" in req_url:
             return httpx.Response(
                 500,
                 headers={"Content-Type": "text/html"},
@@ -347,14 +363,20 @@ def test_kodik_error_scenarios():
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
-    with pytest.raises(PlayerError) as exc_info:
-        Kodik(client=httpx.Client(transport=httpx.MockTransport(handler_manifest))).extract(
-            "https://kodikplayer.com/seria/123/abc/720p"
-        )
-    assert "Кэш: Ошибка манифеста" in str(exc_info.value)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_manifest)) as client:
+        with pytest.raises(PlayerError) as exc_info_manifest:
+            await kodik.extract(url, http=client)
+        assert "Кэш: Ошибка манифеста" in str(exc_info_manifest.value)
+
+    # 8. Invalid URL
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(PlayerError) as exc_info_url:
+            await kodik.extract("https://invalid.com/video/123", http=client)
+        assert "Invalid URL" in str(exc_info_url.value)
 
 
-def test_kodik_expired_api_path_refresh_retry():
+@pytest.mark.asyncio
+async def test_kodik_expired_api_path_refresh_retry():
     """Verify that when API POST fails initially, Kodik refreshes the API path from JS and retries."""
     Kodik._CACHED_API_PATH = "/old_expired_path"
     post_attempts = 0
@@ -380,50 +402,13 @@ def test_kodik_expired_api_path_refresh_retry():
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
-    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
-    kodik = Kodik(client=mock_client)
-    media = kodik.extract("https://kodikplayer.com/seria/123/abc/720p")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        kodik = Kodik()
+        videos = await kodik.extract("https://kodikplayer.com/seria/123/abc/720p", http=mock_client)
 
-    assert post_attempts == 2
-    assert len(media.streams) == 1
-    assert Kodik._CACHED_API_PATH == "/ftor"
-    mock_client.close()
-
-
-@pytest.mark.asyncio
-async def test_kodik_expired_api_path_refresh_retry_async():
-    """Verify that when API POST fails initially in async mode, Kodik refreshes the API path from JS and retries."""
-    Kodik._CACHED_API_PATH = "/old_expired_path"
-    post_attempts = 0
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal post_attempts
-        url = str(request.url)
-        if "player.min.js" in url:
-            return httpx.Response(200, text=MOCK_JS_SCRIPT)
-        if "/old_expired_path" in url:
-            post_attempts += 1
-            return httpx.Response(403, text="Forbidden / Expired")
-        if "/ftor" in url:
-            post_attempts += 1
-            return httpx.Response(
-                200,
-                json={
-                    "links": {
-                        "720": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}]
-                    }
-                },
-            )
-        return httpx.Response(200, text=MOCK_HTML_PAGE)
-
-    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    kodik = Kodik(async_client=mock_client)
-    media = await kodik.a_extract("https://kodikplayer.com/seria/123/abc/720p")
-
-    assert post_attempts == 2
-    assert len(media.streams) == 1
-    assert Kodik._CACHED_API_PATH == "/ftor"
-    await mock_client.aclose()
+        assert post_attempts == 2
+        assert len(videos) == 1
+        assert Kodik._CACHED_API_PATH == "/ftor"
 
 
 def _is_proxy_available() -> bool:
@@ -445,13 +430,13 @@ def test_kodik_live_e2e_extraction():
     url = "https://kodikplayer.com/seria/212154/fd2a2c60ef1244f8216699c71718cfc5/720p?translations=false&min_age=18"
     context = {"referer": "https://animego.me/"}
 
-    media = default_registry.extract(
-        url,
-        context=context,
-        proxy="socks5://10.1.1.16:1080",
-    )
-    assert len(media.streams) >= 2
-    assert media.best is not None
-    assert media.best.quality >= 480
-    assert media.best.format == "m3u8"
-    assert media.best.url.startswith("https://")
+    async def _run() -> Videos:
+        async with httpx.AsyncClient(proxy="socks5://10.1.1.16:1080") as client:
+            return await player_registry.extract(url, http=client, context=context)
+
+    videos = asyncio.run(_run())
+    assert len(videos) >= 2
+    assert videos.best is not None
+    assert videos.best.quality >= 480
+    assert videos.best.format == "m3u8"
+    assert videos.best.url.startswith("https://")

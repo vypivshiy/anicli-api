@@ -44,6 +44,7 @@ from anicli_api.v2.models import (
     asdict,
 )
 from anicli_api.v2.player import (
+    BasePlayer,
     BasePlayerExtractor,
     Kodik,
     PlayerRegistry,
@@ -51,6 +52,7 @@ from anicli_api.v2.player import (
     async_extract,
     default_registry,
     extract,
+    player_registry,
     register,
     resolve,
     unregister,
@@ -105,9 +107,11 @@ __all__ = [
     "BaseHTTPClient",
     "BaseAsyncHTTPClient",
     # Player
+    "BasePlayer",
     "BasePlayerExtractor",
     "Kodik",
     "PlayerRegistry",
+    "player_registry",
     "default_registry",
     "register",
     "unregister",
