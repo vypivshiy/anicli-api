@@ -1,4 +1,4 @@
-from anicli_api.v2.player.base import BasePlayerExtractor
+from anicli_api.v2.player.base import BasePlayer, BasePlayerExtractor
 from anicli_api.v2.player.kodik import Kodik
 from anicli_api.v2.player.registry import (
     PlayerRegistry,
@@ -12,6 +12,7 @@ from anicli_api.v2.player.registry import (
 )
 
 __all__ = [
+    "BasePlayer",
     "BasePlayerExtractor",
     "Kodik",
     "PlayerRegistry",

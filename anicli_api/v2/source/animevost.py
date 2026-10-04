@@ -14,7 +14,7 @@ from anicli_api.source.parsers.animevost_parser import (
     SearchResponseJson,
     TransportErr,
 )
-from anicli_api.v2.client import AsyncClientSession, ClientSession
+from anicli_api.v2.client import AsyncClient, Client
 from anicli_api.v2.exceptions import ContentNotFoundError, SourceError, UnsupportedFeatureError
 from anicli_api.v2.models import (
     Anime,
@@ -412,8 +412,7 @@ class _AnimeVostTemplate(_BaseAnimeVost):
             with sync_context:
                 has_hd = False
                 try:
-                    head_fn = getattr(self.http, "head", None) or self.session.head
-                    resp = head_fn(hd_url, follow_redirects=True, **req_kwargs)
+                    resp = self.http.head(hd_url, follow_redirects=True, **req_kwargs)
                     if resp.is_success:
                         has_hd = True
                 except Exception:
@@ -421,8 +420,7 @@ class _AnimeVostTemplate(_BaseAnimeVost):
             with async_context:
                 has_hd = False
                 try:
-                    head_fn = getattr(self.http, "head", None) or self.session.head
-                    resp = await_it(head_fn(hd_url, follow_redirects=True, **req_kwargs))
+                    resp = await_it(self.http.head(hd_url, follow_redirects=True, **req_kwargs))
                     if resp.is_success:
                         has_hd = True
                 except Exception:
@@ -459,7 +457,7 @@ class SyncAnimeVost(_BaseAnimeVost):
 
     def __init__(
         self,
-        session: ClientSession | None = None,
+        session: Any = None,
         *,
         client: httpx.Client | None = None,
         headers: dict[str, str] | None = None,
@@ -467,27 +465,25 @@ class SyncAnimeVost(_BaseAnimeVost):
         timeout: float | httpx.Timeout | None = None,
         **kwargs: Any,
     ) -> None:
-        if session is not None:
-            self._session = session
-        elif client is not None:
-            self._session = ClientSession(client=client)
+        self._owns_client = client is None and session is None
+        if client is not None:
+            self.http = client
+        elif session is not None:
+            self.http = getattr(session, "client", session)
         else:
-            self._session = ClientSession(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+            self.http = Client(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
 
     @property
-    def session(self) -> ClientSession:
-        return self._session
+    def session(self) -> httpx.Client:
+        return self.http
 
     @property
     def client(self) -> httpx.Client:
-        return self._session.client
-
-    @property
-    def http(self) -> httpx.Client:
-        return self._session.client
+        return self.http
 
     def close(self) -> None:
-        self._session.close()
+        if self._owns_client and hasattr(self.http, "close") and not getattr(self.http, "is_closed", False):
+            self.http.close()
 
     def __enter__(self) -> SyncAnimeVost:
         return self
@@ -515,37 +511,37 @@ class AnimeVost(_BaseAnimeVost):
 
     def __init__(
         self,
-        session: AsyncClientSession | None = None,
+        session: Any = None,
         *,
         client: httpx.AsyncClient | None = None,
         async_client: httpx.AsyncClient | None = None,
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
         timeout: float | httpx.Timeout | None = None,
+        async_session: Any = None,
         **kwargs: Any,
     ) -> None:
         raw_client = client or async_client
-        if session is not None:
-            self._session = session
-        elif raw_client is not None:
-            self._session = AsyncClientSession(client=raw_client)
+        raw_session = async_session or session
+        self._owns_client = raw_client is None and raw_session is None
+        if raw_client is not None:
+            self.http = raw_client
+        elif raw_session is not None:
+            self.http = getattr(raw_session, "client", raw_session)
         else:
-            self._session = AsyncClientSession(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+            self.http = AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
 
     @property
-    def session(self) -> AsyncClientSession:
-        return self._session
+    def session(self) -> httpx.AsyncClient:
+        return self.http
 
     @property
     def client(self) -> httpx.AsyncClient:
-        return self._session.client
-
-    @property
-    def http(self) -> httpx.AsyncClient:
-        return self._session.client
+        return self.http
 
     async def aclose(self) -> None:
-        await self._session.aclose()
+        if self._owns_client and hasattr(self.http, "aclose") and not getattr(self.http, "is_closed", False):
+            await self.http.aclose()
 
     async def __aenter__(self) -> AnimeVost:
         return self

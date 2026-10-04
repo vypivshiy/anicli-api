@@ -26,41 +26,43 @@ _aggregate_rating_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'r
 
 DirectorJson = TypedDict("DirectorJson", {
 '@type': str,
-'url': str,
+'url': NotRequired[str],
 'name': str,
 })
-_director_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'url': ('url', False, False, None), 'name': ('name', False, False, None)}
+_director_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'url': ('url', False, True, None), 'name': ('name', False, False, None)}
 
 ActorJson = TypedDict("ActorJson", {
 '@type': str,
-'url': str,
+'url': NotRequired[str],
 'name': str,
 })
-_actor_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'url': ('url', False, False, None), 'name': ('name', False, False, None)}
+_actor_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'url': ('url', False, True, None), 'name': ('name', False, False, None)}
 
 CreatorJson = TypedDict("CreatorJson", {
 '@type': str,
+'url': NotRequired[str],
 'name': str,
 })
-_creator_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'name': ('name', False, False, None)}
+_creator_JSON_DESCRIPTORS = {'@type': ('@type', False, False, None), 'url': ('url', False, True, None), 'name': ('name', False, False, None)}
 
 ContentJson = TypedDict("ContentJson", {
 '@context': str,
 '@type': str,
 'url': str,
 'name': str,
-'alternateName': str,
-'image': str,
-'description': str,
-'genre': List[str],
-'contentRating': str,
-'datePublished': str,
-'keywords': str,
-'creator': List[CreatorJson],
-'aggregateRating': AggregateRatingJson,
+'alternateName': NotRequired[str],
+'image': NotRequired[str],
+'description': NotRequired[str],
+'genre': NotRequired[List[str]],
+'contentRating': NotRequired[str],
+'datePublished': NotRequired[str],
+'keywords': NotRequired[str],
+'creator': NotRequired[List[CreatorJson]],
+'director': NotRequired[List[DirectorJson]],
+'aggregateRating': NotRequired[AggregateRatingJson],
 'numberOfEpisodes': NotRequired[int],
 })
-_content_JSON_DESCRIPTORS = {'@context': ('@context', False, False, None), '@type': ('@type', False, False, None), 'url': ('url', False, False, None), 'name': ('name', False, False, None), 'alternateName': ('alternateName', False, False, None), 'image': ('image', False, False, None), 'description': ('description', False, False, None), 'genre': ('genre', False, False, None), 'contentRating': ('contentRating', False, False, None), 'datePublished': ('datePublished', False, False, None), 'keywords': ('keywords', False, False, None), 'creator': ('creator', False, False, [{'@type': ('@type', False, False, None), 'name': ('name', False, False, None)}]), 'aggregateRating': ('aggregateRating', False, False, {'@type': ('@type', False, False, None), 'ratingCount': ('ratingCount', False, True, None), 'bestRating': ('bestRating', False, True, None), 'ratingValue': ('ratingValue', False, True, None), 'worstRating': ('worstRating', False, True, None)}), 'numberOfEpisodes': ('numberOfEpisodes', False, True, None)}
+_content_JSON_DESCRIPTORS = {'@context': ('@context', False, False, None), '@type': ('@type', False, False, None), 'url': ('url', False, False, None), 'name': ('name', False, False, None), 'alternateName': ('alternateName', False, True, None), 'image': ('image', False, True, None), 'description': ('description', False, True, None), 'genre': ('genre', False, True, None), 'contentRating': ('contentRating', False, True, None), 'datePublished': ('datePublished', False, True, None), 'keywords': ('keywords', False, True, None), 'creator': ('creator', False, True, [{'@type': ('@type', False, False, None), 'url': ('url', False, True, None), 'name': ('name', False, False, None)}]), 'director': ('director', False, True, [{'@type': ('@type', False, False, None), 'url': ('url', False, True, None), 'name': ('name', False, False, None)}]), 'aggregateRating': ('aggregateRating', False, True, {'@type': ('@type', False, False, None), 'ratingCount': ('ratingCount', False, True, None), 'bestRating': ('bestRating', False, True, None), 'ratingValue': ('ratingValue', False, True, None), 'worstRating': ('worstRating', False, True, None)}), 'numberOfEpisodes': ('numberOfEpisodes', False, True, None)}
 
 PageOngoingType = TypedDict("PageOngoingType", {
     'url_path': str,
@@ -306,7 +308,7 @@ class PageAnime:
     def _parse_id(self, v: HtmlElement) -> str:
         v1 = v.cssselect('link[rel="canonical"]')[0]
         v2 = v1.get('href', '')
-        v3 = std_re_search('-(.?\\d{2,})', v2, 'animego_parser.kdl:158:9 re-match failed at PageAnime.id pattern=-(.?\\d{2,})')
+        v3 = std_re_search('-(.?\\d{2,})', v2, 'animego_parser.kdl:160:9 re-match failed at PageAnime.id pattern=-(.?\\d{2,})')
         return v3
     def _parse_raw_json(self, v: HtmlElement) -> ContentJson:
         v1 = v.cssselect("script[type='application/ld+json']")[0]

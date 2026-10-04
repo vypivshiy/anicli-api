@@ -16,7 +16,7 @@ from anicli_api.v2.exceptions import (
     SourceError,
 )
 from anicli_api.v2.models import Media, MediaStream
-from anicli_api.v2.player.base import BasePlayerExtractor
+from anicli_api.v2.player.base import BasePlayer
 from anicli_api.v2.player.registry import default_registry
 from anicli_api.v2.typing import SourceContext
 
@@ -25,7 +25,8 @@ logger = logging.getLogger("anicli-api.v2.player.kodik")
 _KODIK_URL_RULE = re.compile(r"https?://(www\.)?\w{5,32}\.\w{2,6}/(?:serial?|season|video|film)/\d+/\w+/\d{3,4}p")
 
 
-class Kodik(BasePlayerExtractor):
+@default_registry.register
+class Kodik(BasePlayer):
     """Extractor for Kodik video player and balancers."""
 
     URL_RULE = _KODIK_URL_RULE
@@ -99,72 +100,100 @@ class Kodik(BasePlayerExtractor):
         cls._check_cache_manifest_error(response_api, url)
 
         if not response_api.is_success:
-            raise SourceError(
-                f"Kodik API returned HTTP {response_api.status_code} for {url}",
-                url=url,
-                status_code=response_api.status_code,
+            raise PlayerError(
+                f"Kodik API returned status {response_api.status_code}",
+                url=str(response_api.url),
+                player="kodik",
             )
 
-    @classmethod
-    def _update_api_path(cls, js_text: str) -> None:
-        match = re.search(r"\$\.ajax[^)]+atob\([\"\'](\w+=)[\'\"]\)", js_text)
-        if not match:
-            raise ParseError("Failed to extract Kodik API path from player JS")
-        cls._CACHED_API_PATH = b64decode(match.group(1)).decode()
+        try:
+            data = response_api.json()
+        except Exception as exc:
+            raise ParseError(f"Failed to parse Kodik API JSON response: {exc}", url=str(response_api.url)) from exc
 
-    @staticmethod
-    def _decrypt_url(encoded_str: str) -> str:
-        """Decrypt string with custom ROT cipher (+18 offset)."""
+        if not isinstance(data, dict) or "links" not in data:
+            raise ParseError("Kodik API response missing 'links' field", url=str(response_api.url))
+
+    @classmethod
+    def _decrypt_rot18(cls, text: str) -> str:
         res = []
-        for char in encoded_str:
-            if char.isupper():
-                res.append(chr((ord(char) - 65 + 18) % 26 + 65))
-            elif char.islower():
-                res.append(chr((ord(char) - 97 + 18) % 26 + 97))
+        for char in text:
+            if "A" <= char <= "Z":
+                res.append(chr((ord(char) - ord("A") + 18) % 26 + ord("A")))
+            elif "a" <= char <= "z":
+                res.append(chr((ord(char) - ord("a") + 18) % 26 + ord("a")))
             else:
                 res.append(char)
         return "".join(res)
 
-    def _decode(self, url_encoded: str) -> str:
-        """Decode video URL (ROT cipher + Base64)."""
-        if url_encoded.endswith(".m3u8"):
-            return url_encoded if url_encoded.startswith("https") else f"https:{url_encoded}"
+    @classmethod
+    def _decode_url(cls, raw_url: str) -> str:
+        if raw_url.endswith(".m3u8"):
+            return raw_url if raw_url.startswith("http") else f"https:{raw_url}"
 
-        base64_url = self._decrypt_url(url_encoded)
-        if not base64_url.endswith("=="):
-            base64_url += "=="
-        decoded_url = b64decode(base64_url).decode()
-        return decoded_url if decoded_url.startswith("https") else f"https:{decoded_url}"
+        rot = cls._decrypt_rot18(raw_url)
+        padding = (4 - len(rot) % 4) % 4
+        rot += "=" * padding
 
-    def _build_media(self, response_api: Any, netloc: str) -> Media:
         try:
-            api_data = response_api.json()
+            decoded = b64decode(rot).decode("utf-8")
         except Exception as exc:
-            raise ParseError(f"Failed to parse Kodik API JSON response: {exc}") from exc
+            raise ParseError(f"Failed to base64 decode stream URL: {exc}") from exc
 
-        links = api_data.get("links", {})
+        return decoded if decoded.startswith("http") else f"https:{decoded}"
+
+    @classmethod
+    def _update_api_path(cls, js_content: str) -> None:
+        match = re.search(r"\$\.ajax[^)]+atob\([\"\'](\w+=*)[\'\"]\)", js_content)
+        if match:
+            path_b64 = match.group(1)
+            cls._CACHED_API_PATH = b64decode(path_b64).decode("utf-8")
+        else:
+            cls._CACHED_API_PATH = "/ftor"
+
+    @classmethod
+    def _build_media(cls, resp_api: Any, netloc: str) -> Media:
+        links = resp_api.json()["links"]
         streams: list[MediaStream] = []
-        playback_headers = {"referer": f"https://{netloc}/"}
+        stream_headers = {
+            "referer": f"https://{netloc}/",
+        }
 
-        for quality in (360, 480, 720, 1080):
-            q_key = str(quality)
-            if q_key in links and links[q_key]:
-                raw_src = links[q_key][0].get("src", "")
-                if not raw_src:
-                    continue
-                decoded = self._decode(raw_src)
-                if quality == 720 and "/480.mp4:" in decoded:
-                    decoded = decoded.replace("/480.mp4:", "/720.mp4:")
+        qualities = [("360", 360), ("480", 480), ("720", 720)]
+        for key, q_val in qualities:
+            if key in links and links[key]:
+                raw_stream_url = links[key][0]["src"]
+                stream_url = cls._decode_url(raw_stream_url)
+                if q_val == 720 and "/480.mp4:" in stream_url:
+                    stream_url = stream_url.replace("/480.mp4:", "/720.mp4:")
+
                 streams.append(
                     MediaStream(
-                        url=decoded,
-                        quality=quality,
+                        url=stream_url,
+                        quality=q_val,
                         format="m3u8",
-                        headers=playback_headers,
+                        headers=stream_headers,
                     )
                 )
 
-        return Media(streams=streams, headers=playback_headers, extra={})
+        if not streams and links:
+            for k, val in links.items():
+                if val and isinstance(val, list):
+                    q = int(k) if k.isdigit() else 480
+                    streams.append(
+                        MediaStream(
+                            url=cls._decode_url(val[0]["src"]),
+                            quality=q,
+                            format="m3u8",
+                            headers=stream_headers,
+                        )
+                    )
+
+        return Media(
+            streams=streams,
+            headers=stream_headers,
+            extra={},
+        )
 
     def _extract(
         self,
@@ -218,10 +247,8 @@ class Kodik(BasePlayerExtractor):
             **req_kwargs,
         )
 
-        # Check cache manifest error before attempting API path refresh
         self._check_cache_manifest_error(resp_api, url)
 
-        # Handle expired API path
         if not resp_api.is_success:
             resp_js = self.session.get(
                 f"https://{netloc}{player_js_path}",
@@ -294,10 +321,8 @@ class Kodik(BasePlayerExtractor):
             **req_kwargs,
         )
 
-        # Check cache manifest error before attempting API path refresh
         self._check_cache_manifest_error(resp_api, url)
 
-        # Handle expired API path
         if not resp_api.is_success:
             resp_js = await self.async_session.get(
                 f"https://{netloc}{player_js_path}",
@@ -318,7 +343,5 @@ class Kodik(BasePlayerExtractor):
         self._check_api_errors(resp_api, url)
         return self._build_media(resp_api, netloc)
 
-
-default_registry.register(Kodik)
 
 __all__ = ["Kodik"]

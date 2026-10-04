@@ -24,6 +24,7 @@ class _hybrid_method:
         if instance is None:
             if inspect.isabstract(owner):
                 if inspect.iscoroutinefunction(self.fn):
+
                     @wraps(self.fn)
                     async def async_abstract_wrapper(*args: Any, **kwargs: Any) -> Any:
                         if args and isinstance(args[0], owner):
@@ -98,6 +99,14 @@ class BasePlayerExtractor(metaclass=_PlayerMeta):
         else:
             self.async_session = AsyncClientSession(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
 
+    @property
+    def http(self) -> Any:
+        return self.session.client
+
+    @property
+    def http_async(self) -> Any:
+        return self.async_session.client
+
     @classmethod
     def normalize_url(cls, url: str) -> str:
         """Normalize URL strings (e.g. scheme-relative '//' to 'https://')."""
@@ -116,6 +125,10 @@ class BasePlayerExtractor(metaclass=_PlayerMeta):
         if isinstance(rule, str):
             rule = re.compile(rule)
         return bool(rule.match(normalized) or rule.search(normalized))
+
+    @classmethod
+    def match(cls, url: str) -> bool:
+        return cls.matches_url(url)
 
     def __eq__(self, other: Any) -> bool:
         if isinstance(other, str):
@@ -182,4 +195,6 @@ class BasePlayerExtractor(metaclass=_PlayerMeta):
         await self.async_session.aclose()
 
 
-__all__ = ["BasePlayerExtractor"]
+BasePlayer = BasePlayerExtractor
+
+__all__ = ["BasePlayer", "BasePlayerExtractor"]

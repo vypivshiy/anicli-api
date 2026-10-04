@@ -376,6 +376,8 @@ def test_animego_source_per_call_kwargs_forwarding():
                 200,
                 json={
                     "links": {
+                        "360": [{"src": "https://cdn.example.com/360.mp4:hls:manifest.m3u8"}],
+                        "480": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}],
                         "720": [{"src": "https://cdn.example.com/720.mp4:hls:manifest.m3u8"}],
                     }
                 },

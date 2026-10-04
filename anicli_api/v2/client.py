@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from httpx import AsyncClient, Client, Response
+from httpx import Response
 
 from anicli_api._http import (
     ANUBIS_CHALLENGE_MARKERS,
@@ -90,6 +90,98 @@ def raise_for_status(response: Response) -> None:
         )
 
 
+def _v2_response_hook(response: Response) -> None:
+    """HTTP response middleware hook to detect protection blocks."""
+    check_protection_blocks(response)
+
+
+async def _v2_async_response_hook(response: Response) -> None:
+    """Async HTTP response middleware hook to detect protection blocks."""
+    check_protection_blocks(response)
+
+
+class Client(BaseHTTPSync):
+    """Synchronous HTTP client with retry transport, passive Anubis bypass, and protection detection."""
+
+    def __init__(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        proxy: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        **kwargs: Any,
+    ) -> None:
+        event_hooks = kwargs.pop("event_hooks", None) or {}
+        resp_hooks = list(event_hooks.get("response", []))
+        if _v2_response_hook not in resp_hooks:
+            resp_hooks.append(_v2_response_hook)
+        event_hooks["response"] = resp_hooks
+
+        self._owns_client = True
+        super().__init__(
+            headers=headers,
+            proxy=proxy,
+            timeout=timeout,
+            event_hooks=event_hooks,
+            **kwargs,
+        )
+
+    @property
+    def client(self) -> Client:
+        return self
+
+    @property
+    def http(self) -> Client:
+        return self
+
+
+class AsyncClient(BaseHTTPAsync):
+    """Asynchronous HTTP client with retry transport, passive Anubis bypass, and protection detection."""
+
+    def __init__(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        proxy: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        **kwargs: Any,
+    ) -> None:
+        event_hooks = kwargs.pop("event_hooks", None) or {}
+        resp_hooks = list(event_hooks.get("response", []))
+        if _v2_async_response_hook not in resp_hooks:
+            resp_hooks.append(_v2_async_response_hook)
+        event_hooks["response"] = resp_hooks
+
+        self._owns_client = True
+        super().__init__(
+            headers=headers,
+            proxy=proxy,
+            timeout=timeout,
+            event_hooks=event_hooks,
+            **kwargs,
+        )
+
+    @property
+    def client(self) -> AsyncClient:
+        return self
+
+    @property
+    def http(self) -> AsyncClient:
+        return self
+
+
+def create_client(*, headers: dict[str, str] | None = None, proxy: str | None = None, **kwargs: Any) -> Client:
+    """Create a synchronous v2 HTTP client."""
+    return Client(headers=headers, proxy=proxy, **kwargs)
+
+
+def create_async_client(
+    *, headers: dict[str, str] | None = None, proxy: str | None = None, **kwargs: Any
+) -> AsyncClient:
+    """Create an asynchronous v2 HTTP client."""
+    return AsyncClient(headers=headers, proxy=proxy, **kwargs)
+
+
 def _merge_session_request_kwargs(
     session_headers: dict[str, str],
     kwargs: dict[str, Any],
@@ -101,7 +193,6 @@ def _merge_session_request_kwargs(
     if call_headers:
         headers.update(call_headers)
 
-    # Convert per-request cookies to Cookie header to avoid httpx deprecation warnings
     cookies_val = merged.pop("cookies", None)
     if cookies_val:
         if isinstance(cookies_val, dict):
@@ -117,26 +208,23 @@ def _merge_session_request_kwargs(
 
 
 class ClientSession:
-    """Synchronous HTTP client session with retry, Anubis bypass, proxy support,
-
-    and typed error translation.
-    """
+    """Synchronous HTTP client session with retry, Anubis bypass, proxy support, and typed error translation."""
 
     def __init__(
         self,
-        client: Client | None = None,
+        client: httpx.Client | None = None,
         *,
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         **kwargs: Any,
     ) -> None:
-        self._session_headers = dict(headers or {})
+        self._session_headers = headers or {}
         if client is not None:
             self._client = client
             self._owns_client = False
         else:
-            self._client = BaseHTTPSync(
+            self._client = Client(
                 headers=headers,
                 proxy=proxy,
                 timeout=timeout,
@@ -145,13 +233,11 @@ class ClientSession:
             self._owns_client = True
 
     @property
-    def client(self) -> Client:
-        """Return the underlying httpx.Client."""
+    def client(self) -> httpx.Client:
         return self._client
 
     @property
-    def http(self) -> Client:
-        """Alias for client property."""
+    def http(self) -> httpx.Client:
         return self._client
 
     @property
@@ -187,15 +273,9 @@ class ClientSession:
                 service="ddos",
             ) from exc
         except httpx.TimeoutException as exc:
-            raise SourceError(
-                f"Timeout requesting {url}: {exc}",
-                url=str(url),
-            ) from exc
+            raise SourceError(f"Timeout requesting {url}: {exc}", url=str(url)) from exc
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(
-                f"Transport error connecting to {url}: {exc}",
-                url=str(url),
-            ) from exc
+            raise SourceError(f"Transport error connecting to {url}: {exc}", url=str(url)) from exc
 
     def get(self, url: str | httpx.URL, **kwargs: Any) -> Response:
         return self.request("GET", url, **kwargs)
@@ -206,20 +286,8 @@ class ClientSession:
     def head(self, url: str | httpx.URL, **kwargs: Any) -> Response:
         return self.request("HEAD", url, **kwargs)
 
-    def put(self, url: str | httpx.URL, **kwargs: Any) -> Response:
-        return self.request("PUT", url, **kwargs)
-
-    def delete(self, url: str | httpx.URL, **kwargs: Any) -> Response:
-        return self.request("DELETE", url, **kwargs)
-
-    def options(self, url: str | httpx.URL, **kwargs: Any) -> Response:
-        return self.request("OPTIONS", url, **kwargs)
-
-    def raise_for_status(self, response: Response) -> None:
-        raise_for_status(response)
-
     def close(self) -> None:
-        if self._owns_client and not self._client.is_closed:
+        if self._owns_client and hasattr(self._client, "close") and not self._client.is_closed:
             self._client.close()
 
     def __enter__(self) -> ClientSession:
@@ -230,26 +298,23 @@ class ClientSession:
 
 
 class AsyncClientSession:
-    """Asynchronous HTTP client session with retry, Anubis bypass, proxy support,
-
-    and typed error translation.
-    """
+    """Asynchronous HTTP client session with retry, Anubis bypass, proxy support, and typed error translation."""
 
     def __init__(
         self,
-        client: AsyncClient | None = None,
+        client: httpx.AsyncClient | None = None,
         *,
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         **kwargs: Any,
     ) -> None:
-        self._session_headers = dict(headers or {})
+        self._session_headers = headers or {}
         if client is not None:
             self._client = client
             self._owns_client = False
         else:
-            self._client = BaseHTTPAsync(
+            self._client = AsyncClient(
                 headers=headers,
                 proxy=proxy,
                 timeout=timeout,
@@ -258,13 +323,11 @@ class AsyncClientSession:
             self._owns_client = True
 
     @property
-    def client(self) -> AsyncClient:
-        """Return the underlying httpx.AsyncClient."""
+    def client(self) -> httpx.AsyncClient:
         return self._client
 
     @property
-    def http(self) -> AsyncClient:
-        """Alias for client property."""
+    def http(self) -> httpx.AsyncClient:
         return self._client
 
     @property
@@ -300,15 +363,9 @@ class AsyncClientSession:
                 service="ddos",
             ) from exc
         except httpx.TimeoutException as exc:
-            raise SourceError(
-                f"Timeout requesting {url}: {exc}",
-                url=str(url),
-            ) from exc
+            raise SourceError(f"Timeout requesting {url}: {exc}", url=str(url)) from exc
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(
-                f"Transport error connecting to {url}: {exc}",
-                url=str(url),
-            ) from exc
+            raise SourceError(f"Transport error connecting to {url}: {exc}", url=str(url)) from exc
 
     async def get(self, url: str | httpx.URL, **kwargs: Any) -> Response:
         return await self.request("GET", url, **kwargs)
@@ -319,20 +376,8 @@ class AsyncClientSession:
     async def head(self, url: str | httpx.URL, **kwargs: Any) -> Response:
         return await self.request("HEAD", url, **kwargs)
 
-    async def put(self, url: str | httpx.URL, **kwargs: Any) -> Response:
-        return await self.request("PUT", url, **kwargs)
-
-    async def delete(self, url: str | httpx.URL, **kwargs: Any) -> Response:
-        return await self.request("DELETE", url, **kwargs)
-
-    async def options(self, url: str | httpx.URL, **kwargs: Any) -> Response:
-        return await self.request("OPTIONS", url, **kwargs)
-
-    def raise_for_status(self, response: Response) -> None:
-        raise_for_status(response)
-
     async def aclose(self) -> None:
-        if self._owns_client and not self._client.is_closed:
+        if self._owns_client and hasattr(self._client, "aclose") and not self._client.is_closed:
             await self._client.aclose()
 
     async def __aenter__(self) -> AsyncClientSession:
@@ -346,6 +391,10 @@ BaseHTTPClient = ClientSession
 BaseAsyncHTTPClient = AsyncClientSession
 
 __all__ = [
+    "Client",
+    "AsyncClient",
+    "create_client",
+    "create_async_client",
     "ClientSession",
     "AsyncClientSession",
     "BaseHTTPClient",

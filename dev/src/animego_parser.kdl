@@ -81,18 +81,19 @@ json AggregateRating {
 
 json Director {
     @type str
-    url str
+    url str @omitempty
     name str
 }
 
 json Actor {
     @type str
-    url str
+    url str @omitempty
     name str
 }
 
 json Creator {
     @type str
+    url str @omitempty
     name str
 }
 
@@ -101,15 +102,16 @@ json Content {
     @type str
     url str
     name str
-    alternateName str
-    image str
-    description str
-    genre (array)str
-    contentRating str
-    datePublished str
-    keywords str
-    creator (array)Creator
-    aggregateRating AggregateRating
+    alternateName str @omitempty
+    image str @omitempty
+    description str @omitempty
+    genre (array)str @omitempty
+    contentRating str @omitempty
+    datePublished str @omitempty
+    keywords str @omitempty
+    creator (array)Creator @omitempty
+    director (array)Director @omitempty
+    aggregateRating AggregateRating @omitempty
     numberOfEpisodes int @omitempty
 }
 
