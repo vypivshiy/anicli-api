@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import pytest
 
@@ -28,6 +30,23 @@ from anicli_api.source.animevost import (
     Search as AnimeVostSearch,
     Source as AnimeVostSource,
 )
+from anicli_api.v2.adapter import (
+    LegacyAdapter,
+    LegacyAnime,
+    LegacyEpisode,
+    LegacyOngoing,
+    LegacySearch,
+    LegacySource,
+)
+from anicli_api.v2.models import (
+    Anime as V2Anime,
+    Episode as V2Episode,
+    SearchResult as V2SearchResult,
+    Source as V2Source,
+)
+from anicli_api.v2.source.animego import AnimeGo
+from anicli_api.v2.source.animevost import AnimeVost
+from anicli_api.v2.source.base import BaseProvider
 from tests.v2.test_animego import make_animego_mock_handler
 from tests.v2.test_animevost import create_mock_handler as make_animevost_mock_handler
 
@@ -405,4 +424,219 @@ def test_animego_source_per_call_kwargs_forwarding():
     assert videos
     assert captured_headers.get("x-custom-header") == "test-val"
     assert "test_cookie=cookie_val" in (captured_headers.get("cookie") or "")
+
+
+# ============================================================================
+# Generic LegacyAdapter Tests
+# ============================================================================
+
+
+def test_generic_legacy_adapter_animevost_sync_pipeline_mocked():
+    handler = make_animevost_mock_handler(hd_reachable=True)
+    sync_client = httpx.Client(transport=httpx.MockTransport(handler))
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    adapter = LegacyAdapter.from_provider("animevost", http_client=sync_client, http_async_client=async_client)
+    assert isinstance(adapter, BaseExtractor)
+    assert adapter.http is sync_client
+    assert adapter.http_async is async_client
+    assert "animevost" in adapter.source_name
+
+    searches = adapter.search("lain")
+    assert searches
+    search_item = searches[0]
+    assert isinstance(search_item, BaseSearch)
+    assert isinstance(search_item, LegacySearch)
+    assert search_item.title
+    assert search_item.id
+
+    anime = search_item.get_anime()
+    assert isinstance(anime, BaseAnime)
+    assert isinstance(anime, LegacyAnime)
+    assert anime.title
+    assert anime.id
+
+    episodes = anime.get_episodes()
+    assert episodes
+    ep = episodes[0]
+    assert isinstance(ep, BaseEpisode)
+    assert isinstance(ep, LegacyEpisode)
+    assert ep.title
+    assert ep.ordinal == 1
+    assert ep.num == "1"
+
+    sources = ep.get_sources()
+    assert sources
+    source = sources[0]
+    assert isinstance(source, BaseSource)
+    assert isinstance(source, LegacySource)
+    assert source.hd or source.std
+
+    videos = source.get_videos()
+    assert videos
+    for v in videos:
+        assert isinstance(v, Video)
+        assert v.type == "mp4"
+    assert any(v.quality == 720 for v in videos)
+
+    ongoings = adapter.ongoing()
+    assert ongoings
+    ong = ongoings[0]
+    assert isinstance(ong, BaseOngoing)
+    assert isinstance(ong, LegacyOngoing)
+    assert ong.title
+
+    adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_generic_legacy_adapter_animevost_async_pipeline_mocked():
+    handler = make_animevost_mock_handler(hd_reachable=True)
+    sync_client = httpx.Client(transport=httpx.MockTransport(handler))
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    provider = AnimeVost(http=async_client)
+    adapter = LegacyAdapter(provider, http_client=sync_client)
+    assert adapter.http_async is async_client
+
+    searches = await adapter.a_search("lain")
+    assert searches
+    search_item = searches[0]
+    assert isinstance(search_item, LegacySearch)
+
+    anime = await search_item.a_get_anime()
+    assert isinstance(anime, LegacyAnime)
+    assert anime.title
+
+    episodes = await anime.a_get_episodes()
+    assert episodes
+    ep = episodes[0]
+    assert isinstance(ep, LegacyEpisode)
+
+    sources = await ep.a_get_sources()
+    assert sources
+    source = sources[0]
+    assert isinstance(source, LegacySource)
+
+    videos = await source.a_get_videos()
+    assert videos
+    for v in videos:
+        assert isinstance(v, Video)
+    assert any(v.quality == 720 for v in videos)
+
+    ongoings = await adapter.a_ongoing()
+    assert ongoings
+    assert isinstance(ongoings[0], LegacyOngoing)
+
+    await adapter.aclose()
+
+
+def test_generic_legacy_adapter_animego_pipeline_mocked():
+    handler = make_animego_mock_handler()
+    sync_client = httpx.Client(transport=httpx.MockTransport(handler))
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    with LegacyAdapter(AnimeGo, http_client=sync_client, http_async_client=async_client) as adapter:
+        searches = adapter.search("lain")
+        assert searches
+        search_item = searches[0]
+        assert isinstance(search_item, LegacySearch)
+        assert search_item.title == "Эксперименты Лэйн"
+
+        anime = search_item.get_anime()
+        assert isinstance(anime, LegacyAnime)
+        assert anime.id == "1114"
+
+        episodes = anime.get_episodes()
+        assert episodes
+        ep = episodes[0]
+        assert isinstance(ep, LegacyEpisode)
+        assert ep.ordinal == 1
+
+        sources = ep.get_sources()
+        assert sources
+        source = sources[0]
+        assert isinstance(source, LegacySource)
+        assert "kodikplayer.com" in source.url
+
+        videos = source.get_videos()
+        assert videos
+        for v in videos:
+            assert isinstance(v, Video)
+            assert v.type == "m3u8"
+        assert any(v.quality == 720 for v in videos)
+
+        ongoings = adapter.ongoing()
+        assert ongoings
+        assert isinstance(ongoings[0], LegacyOngoing)
+
+
+def test_generic_legacy_adapter_direct_video_fallback():
+    class DirectProvider(BaseProvider):
+        name = "direct"
+        BASE_URL = "https://direct.example.com"
+
+        async def search(self, query: str, page: int = 1) -> list[V2SearchResult]:
+            return [V2SearchResult(id="1", title="Direct Movie", url="https://direct.example.com/1")]
+
+        async def get_anime(self, target: Any) -> V2Anime:
+            return V2Anime(id="1", title="Direct Movie", url="https://direct.example.com/1")
+
+        async def get_episodes(self, target: Any) -> list[V2Episode]:
+            return [V2Episode(id="1", title="Episode 1", ordinal=1)]
+
+        async def get_sources(self, target: Any) -> list[V2Source]:
+            return [
+                V2Source(
+                    id="s1",
+                    title="Direct MP4",
+                    url="https://video.example.com/stream.mp4",
+                    extra={"std": "https://video.example.com/std.mp4"},
+                )
+            ]
+
+    sync_client = httpx.Client()
+    async_client = httpx.AsyncClient()
+    adapter = LegacyAdapter(DirectProvider(http=async_client), http_client=sync_client)
+
+    searches = adapter.search("movie")
+    assert len(searches) == 1
+    anime = searches[0].get_anime()
+    episodes = anime.get_episodes()
+    sources = episodes[0].get_sources()
+    videos = sources[0].get_videos()
+
+    assert videos
+    assert all(isinstance(v, Video) for v in videos)
+    assert any("stream.mp4" in v.url or "std.mp4" in v.url for v in videos)
+
+    # Provider does not support ongoing
+    assert adapter.ongoing() == []
+
+    adapter.close()
+
+
+def test_generic_legacy_adapter_errors_and_setters():
+    with pytest.raises(TypeError):
+        LegacyAdapter(12345)  # type: ignore[arg-type]
+
+    sync_client = httpx.Client()
+    async_client = httpx.AsyncClient()
+
+    adapter = LegacyAdapter("animevost", http_client=sync_client, http_async_client=async_client)
+    assert adapter.http is sync_client
+    assert adapter.http_async is async_client
+
+    new_sync = httpx.Client()
+    new_async = httpx.AsyncClient()
+
+    adapter.http = new_sync
+    assert adapter.http is new_sync
+
+    adapter.http_async = new_async
+    assert adapter.http_async is new_async
+    assert adapter.provider.http is new_async
+
+    adapter.close()
+
 

@@ -322,16 +322,18 @@ def _create_mock_hierarchy(sync: bool = True) -> tuple[Any, Any, Any, Any, Any]:
 def test_run_animevost_sync_pipeline(capsys: pytest.CaptureFixture[str]) -> None:
     mock_search, mock_anime, mock_episode, mock_source, mock_media = _create_mock_hierarchy(sync=True)
 
+    mock_provider = MagicMock()
+    mock_provider.search.return_value = [mock_search]
+    mock_provider.get_anime.return_value = mock_anime
+    mock_provider.get_episodes.return_value = [mock_episode]
+    mock_provider.get_sources.return_value = [mock_source]
+    mock_provider.extract_video.return_value = mock_media
+
     mock_client = MagicMock()
     mock_client.__enter__.return_value = mock_client
-    mock_client.search.return_value = [mock_search]
-    mock_client.get_anime.return_value = mock_anime
-    mock_client.get_episodes.return_value = [mock_episode]
-    mock_client.get_sources.return_value = [mock_source]
-    mock_client.get_media.return_value = mock_media
+    mock_client.provider.return_value = mock_provider
 
-    mock_cls = MagicMock(return_value=mock_client)
-    with patch("anicli_api.v2.tools.demo_cli.get_source", return_value=mock_cls):
+    with patch("anicli_api.v2.tools.demo_cli.SyncClient", return_value=mock_client):
         run_animevost_sync("Lain")
 
     out = capsys.readouterr().out
@@ -346,17 +348,19 @@ def test_run_animevost_sync_pipeline(capsys: pytest.CaptureFixture[str]) -> None
 async def test_run_animevost_async_pipeline(capsys: pytest.CaptureFixture[str]) -> None:
     mock_search, mock_anime, mock_episode, mock_source, mock_media = _create_mock_hierarchy(sync=False)
 
+    mock_provider = MagicMock()
+    mock_provider.search = AsyncMock(return_value=[mock_search])
+    mock_provider.get_anime = AsyncMock(return_value=mock_anime)
+    mock_provider.get_episodes = AsyncMock(return_value=[mock_episode])
+    mock_provider.get_sources = AsyncMock(return_value=[mock_source])
+    mock_provider.extract_video = AsyncMock(return_value=mock_media)
+
     mock_client = MagicMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
-    mock_client.search = AsyncMock(return_value=[mock_search])
-    mock_client.get_anime = AsyncMock(return_value=mock_anime)
-    mock_client.get_episodes = AsyncMock(return_value=[mock_episode])
-    mock_client.get_sources = AsyncMock(return_value=[mock_source])
-    mock_client.get_media = AsyncMock(return_value=mock_media)
+    mock_client.provider.return_value = mock_provider
 
-    mock_cls = MagicMock(return_value=mock_client)
-    with patch("anicli_api.v2.tools.demo_cli.get_source", return_value=mock_cls):
+    with patch("anicli_api.v2.tools.demo_cli.Client", return_value=mock_client):
         await run_animevost_async("Lain")
 
     out = capsys.readouterr().out
@@ -375,17 +379,19 @@ def test_run_animego_sync_pipeline(capsys: pytest.CaptureFixture[str]) -> None:
         extra={"shikimori_id": 356},
     )
 
+    mock_provider = MagicMock()
+    mock_provider.search.return_value = [mock_search]
+    mock_provider.get_anime.return_value = mock_anime
+    mock_provider.get_episodes.return_value = [mock_episode]
+    mock_provider.get_sources.return_value = [mock_source]
+    mock_provider.extract_video.return_value = mock_media
+    mock_provider.get_by_shikimori_id.return_value = mock_shiki_anime
+
     mock_client = MagicMock()
     mock_client.__enter__.return_value = mock_client
-    mock_client.search.return_value = [mock_search]
-    mock_client.get_anime.return_value = mock_anime
-    mock_client.get_episodes.return_value = [mock_episode]
-    mock_client.get_sources.return_value = [mock_source]
-    mock_client.get_media.return_value = mock_media
-    mock_client.get_by_shikimori_id.return_value = mock_shiki_anime
+    mock_client.provider.return_value = mock_provider
 
-    mock_cls = MagicMock(return_value=mock_client)
-    with patch("anicli_api.v2.tools.demo_cli.get_source", return_value=mock_cls):
+    with patch("anicli_api.v2.tools.demo_cli.SyncClient", return_value=mock_client):
         run_animego_sync("Lain", shikimori_id=356, proxy="socks5://test:1080")
 
     out = capsys.readouterr().out
@@ -406,18 +412,20 @@ async def test_run_animego_async_pipeline(capsys: pytest.CaptureFixture[str]) ->
         extra={"shikimori_id": 356},
     )
 
+    mock_provider = MagicMock()
+    mock_provider.search = AsyncMock(return_value=[mock_search])
+    mock_provider.get_anime = AsyncMock(return_value=mock_anime)
+    mock_provider.get_episodes = AsyncMock(return_value=[mock_episode])
+    mock_provider.get_sources = AsyncMock(return_value=[mock_source])
+    mock_provider.extract_video = AsyncMock(return_value=mock_media)
+    mock_provider.get_by_shikimori_id = AsyncMock(return_value=mock_shiki_anime)
+
     mock_client = MagicMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
-    mock_client.search = AsyncMock(return_value=[mock_search])
-    mock_client.get_anime = AsyncMock(return_value=mock_anime)
-    mock_client.get_episodes = AsyncMock(return_value=[mock_episode])
-    mock_client.get_sources = AsyncMock(return_value=[mock_source])
-    mock_client.get_media = AsyncMock(return_value=mock_media)
-    mock_client.get_by_shikimori_id = AsyncMock(return_value=mock_shiki_anime)
+    mock_client.provider.return_value = mock_provider
 
-    mock_cls = MagicMock(return_value=mock_client)
-    with patch("anicli_api.v2.tools.demo_cli.get_source", return_value=mock_cls):
+    with patch("anicli_api.v2.tools.demo_cli.Client", return_value=mock_client):
         await run_animego_async("Lain", shikimori_id=356)
 
     out = capsys.readouterr().out
