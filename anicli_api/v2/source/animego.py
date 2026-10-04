@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import Any, Optional, Union, cast
+import asyncio
+import re
+from typing import Any, Optional, Union
 
 import httpx
-from transfunctions import async_context, await_it, sync_context, transfunction
 
 from anicli_api.source.parsers.animego_parser import (
     PageAnime,
@@ -12,26 +13,32 @@ from anicli_api.source.parsers.animego_parser import (
     PageSearch,
     PageSource,
 )
-from anicli_api.v2.client import AsyncClient, Client, check_protection_blocks, is_geoblocked
+from anicli_api.v2.client import check_protection_blocks, is_geoblocked
 from anicli_api.v2.exceptions import (
     ContentNotFoundError,
     GeoblockedError,
     ParseError,
-    SourceError,
+    ProtectionBlockError,
+    ProviderError,
 )
 from anicli_api.v2.models import (
     Anime,
     Episode,
-    Media,
     OngoingResult,
     SearchResult,
     Source,
 )
-from anicli_api.v2.player import default_registry
-from anicli_api.v2.typing import AnimeExtra, SourceContext
+from anicli_api.v2.source.base import (
+    BaseProvider,
+    SupportsOngoing,
+    SupportsShikimori,
+)
+from anicli_api.v2.source.registry import provider_registry
 
 
-def _normalize_slug_and_id(target: Union[Anime, SearchResult, OngoingResult, str, int]) -> tuple[str, str]:
+def _normalize_slug_and_id(
+    target: Union[Anime, SearchResult, OngoingResult, Episode, str, int]
+) -> tuple[str, str]:
     """Normalize target entity, URL, slug, or ID into (slug, anime_id)."""
     if isinstance(target, (SearchResult, OngoingResult)):
         raw = target.url
@@ -42,7 +49,7 @@ def _normalize_slug_and_id(target: Union[Anime, SearchResult, OngoingResult, str
     elif isinstance(target, str):
         raw = target
     else:
-        raw = str(target)
+        raw = str(getattr(target, "url", getattr(target, "id", target)))
 
     clean = raw.strip()
     if "/anime/" in clean:
@@ -52,6 +59,8 @@ def _normalize_slug_and_id(target: Union[Anime, SearchResult, OngoingResult, str
 
     if isinstance(target, (Anime, SearchResult, OngoingResult)) and getattr(target, "id", None):
         anime_id = str(target.id)
+    elif hasattr(target, "anime_id") and getattr(target, "anime_id"):
+        anime_id = str(getattr(target, "anime_id"))
     elif slug.isdigit():
         anime_id = slug
     elif "-" in slug:
@@ -62,80 +71,117 @@ def _normalize_slug_and_id(target: Union[Anime, SearchResult, OngoingResult, str
     return slug, anime_id
 
 
-def _fetch_shikimori_sync(url: str, client: httpx.Client) -> Optional[dict[str, Any]]:
-    headers = {"User-Agent": "anicli-api/2.0"}
-    if hasattr(client, "_transport") and isinstance(client._transport, httpx.MockTransport):
+def _handle_http_error(exc: httpx.HTTPStatusError, context_msg: str) -> None:
+    check_protection_blocks(exc.response)
+    if is_geoblocked(exc.response):
+        raise GeoblockedError(
+            f"Content geoblocked: {exc}",
+            url=str(exc.request.url),
+            status_code=exc.response.status_code,
+        ) from exc
+    if exc.response.status_code in (403, 503):
+        server = exc.response.headers.get("server", "").lower()
+        body = exc.response.text.lower() if hasattr(exc.response, "text") else ""
+        if "cloudflare" in server or "cloudflare" in body or "ddos" in server or "ddos" in body:
+            raise ProtectionBlockError(
+                f"Request blocked by protection for {exc.request.url}",
+                url=str(exc.request.url),
+                status_code=exc.response.status_code,
+                service=exc.response.headers.get("server") or "protection",
+            ) from exc
+    raise ProviderError(
+        f"{context_msg}: {exc}",
+        url=str(exc.request.url),
+        status_code=exc.response.status_code,
+        provider="animego",
+    ) from exc
+
+
+@provider_registry.register("animego")
+class AnimeGo(BaseProvider, SupportsOngoing, SupportsShikimori):
+    """Asynchronous provider for AnimeGo catalog and Kodik player embeds."""
+
+    name: str = "animego"
+    title: str = "AnimeGo"
+    BASE_URL: str = "https://animego.me"
+    supports_shikimori: bool = True
+    supports_ongoing: bool = True
+    CAN_RESOLVE_SHIKIMORI: bool = True
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient | None = None,
+        *,
+        client: httpx.AsyncClient | None = None,
+        async_client: httpx.AsyncClient | None = None,
+        proxy: str | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        session: Any = None,
+        async_session: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        self._proxy = proxy
+        c = http or client or async_client
+        s = async_session or session
+        if c is not None:
+            self._owns_http = False
+            async_client_obj = c
+        elif s is not None:
+            self._owns_http = False
+            async_client_obj = getattr(s, "client", s)
+        else:
+            self._owns_http = True
+            client_kwargs: dict[str, Any] = dict(kwargs)
+            if proxy is not None:
+                client_kwargs["proxy"] = proxy
+            if headers is not None:
+                client_kwargs["headers"] = headers
+            if timeout is not None:
+                client_kwargs["timeout"] = timeout
+            async_client_obj = httpx.AsyncClient(**client_kwargs)
+
+        super().__init__(http=async_client_obj)
+
+    @property
+    def session(self) -> httpx.AsyncClient:
+        return self.http
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        return self.http
+
+    @property
+    def proxy(self) -> str | None:
+        return self._proxy
+
+    async def aclose(self) -> None:
+        if self._owns_http and not self.http.is_closed:
+            await self.http.aclose()
+
+    async def __aenter__(self) -> AnimeGo:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        await self.aclose()
+
+    async def search(self, query: str, page: int = 1) -> list[SearchResult]:
+        kw: dict[str, Any] = {}
+        if page > 1:
+            kw["params"] = {"page": page}
+
         try:
-            r = client.get(url, headers=headers)
-            if r.status_code == 404:
-                return None
-            if r.is_success:
-                return r.json()
-        except Exception:
-            return None
-    try:
-        with httpx.Client(headers=headers, timeout=10.0, follow_redirects=True) as direct_client:
-            r = direct_client.get(url)
-            if r.status_code == 404:
-                return None
-            if r.is_success:
-                return r.json()
-    except Exception:
-        pass
-    return None
-
-
-async def _fetch_shikimori_async(url: str, client: httpx.AsyncClient) -> Optional[dict[str, Any]]:
-    headers = {"User-Agent": "anicli-api/2.0"}
-    if hasattr(client, "_transport") and isinstance(client._transport, httpx.MockTransport):
-        try:
-            r = await client.get(url, headers=headers)
-            if r.status_code == 404:
-                return None
-            if r.is_success:
-                return r.json()
-        except Exception:
-            return None
-    try:
-        async with httpx.AsyncClient(headers=headers, timeout=10.0, follow_redirects=True) as direct_client:
-            r = await direct_client.get(url)
-            if r.status_code == 404:
-                return None
-            if r.is_success:
-                return r.json()
-    except Exception:
-        pass
-    return None
-
-
-class _AnimeGoTemplate:
-    """Core extraction logic for AnimeGo shared across sync and async implementations."""
-
-    http: Any
-
-    @transfunction
-    def search(self: Any, query: str) -> list[SearchResult]:
-        try:
-            with sync_context:
-                page = PageSearch.fetch(self.http, query=query)
-            with async_context:
-                page = await_it(PageSearch.async_fetch(self.http, query=query))
+            page_search = await PageSearch.async_fetch(self.http, query=query, **kw)
         except httpx.HTTPStatusError as exc:
-            check_protection_blocks(exc.response)
-            if is_geoblocked(exc.response):
-                raise GeoblockedError(
-                    f"Content geoblocked: {exc}",
-                    url=str(exc.request.url),
-                    status_code=exc.response.status_code,
-                ) from exc
             if exc.response.status_code == 404:
                 return []
-            raise SourceError(f"HTTP error searching AnimeGo: {exc}", source="animego") from exc
+            _handle_http_error(exc, "HTTP error searching AnimeGo")
+            return []
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(f"Network error searching AnimeGo: {exc}", source="animego") from exc
+            raise ProviderError(f"Network error searching AnimeGo: {exc}", provider="animego") from exc
 
         try:
-            items = page.parse()
+            items = page_search.parse()
         except Exception as exc:
             raise ParseError(f"Failed to parse AnimeGo search results: {exc}") from exc
 
@@ -151,29 +197,28 @@ class _AnimeGoTemplate:
                     url=url,
                     thumbnail=item.get("thumbnail"),
                     description=None,
-                    extra={"url_path": url_path},
-                    _client=self,
+                    extra={"url_path": url_path, **item},
                 )
             )
         return results
 
-    @transfunction
-    def ongoing(self: Any, page: int = 1) -> list[OngoingResult]:
-        _kw = {"params": {"page": page}} if page > 1 else {}
+    async def ongoing(self, page: int = 1) -> list[OngoingResult]:
+        kw: dict[str, Any] = {}
+        if page > 1:
+            kw["params"] = {"page": page}
+
         try:
-            with sync_context:
-                parser = PageOngoing.fetch(self.http, **_kw)
-            with async_context:
-                parser = await_it(PageOngoing.async_fetch(self.http, **_kw))
+            page_ongoing = await PageOngoing.async_fetch(self.http, **kw)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return []
-            raise SourceError(f"HTTP error fetching ongoings: {exc}", source="animego") from exc
+            _handle_http_error(exc, "HTTP error fetching ongoings")
+            return []
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(f"Network error fetching ongoings: {exc}", source="animego") from exc
+            raise ProviderError(f"Network error fetching ongoings: {exc}", provider="animego") from exc
 
         try:
-            items = parser.parse()
+            items = page_ongoing.parse()
         except Exception as exc:
             raise ParseError(f"Failed to parse AnimeGo ongoings: {exc}") from exc
 
@@ -187,7 +232,7 @@ class _AnimeGoTemplate:
             key = (url_path, ep_str)
             if key in dedup_map:
                 existing = dedup_map[key]
-                prev_dub = existing.extra.get("dub", "")
+                prev_dub = str(existing.extra.get("dub", ""))
                 if dub_str and dub_str not in prev_dub:
                     existing.extra["dub"] = f"{prev_dub}, {dub_str}" if prev_dub else dub_str
             else:
@@ -195,6 +240,7 @@ class _AnimeGoTemplate:
                     "url_path": url_path,
                     "episode": ep_str,
                     "dub": dub_str,
+                    **item,
                 }
                 res = OngoingResult(
                     id=item_id,
@@ -203,26 +249,39 @@ class _AnimeGoTemplate:
                     thumbnail=item.get("thumbnail"),
                     description=None,
                     extra=extra,
-                    _client=self,
                 )
                 dedup_map[key] = res
         return list(dedup_map.values())
 
-    @transfunction
-    def get_anime(self: Any, target: Union[SearchResult, OngoingResult, str]) -> Anime:
+    async def get_anime(
+        self,
+        target: Union[SearchResult, OngoingResult, Anime, str, int],
+    ) -> Anime:
+        if isinstance(target, Anime):
+            return target
+
+        if isinstance(target, str):
+            clean = target.strip()
+            if not clean.startswith("http") and "/" not in clean and not clean.isdigit() and not re.search(r"-\d+$", clean):
+                search_res = await self.search(clean)
+                if not search_res:
+                    raise ContentNotFoundError(f"Anime not found for query: {target!r}")
+                return await self.get_anime(search_res[0])
+
         slug, anime_id = _normalize_slug_and_id(target)
 
         try:
-            with sync_context:
-                page = PageAnime.fetch(self.http, slug=slug)
-            with async_context:
-                page = await_it(PageAnime.async_fetch(self.http, slug=slug))
+            page = await PageAnime.async_fetch(self.http, slug=slug)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
-                raise ContentNotFoundError(f"AnimeGo title not found for '{slug}'", url=str(exc.request.url)) from exc
-            raise SourceError(f"HTTP error fetching anime: {exc}", source="animego") from exc
+                raise ContentNotFoundError(
+                    f"AnimeGo title not found for '{slug}'",
+                    url=str(exc.request.url),
+                    status_code=404,
+                ) from exc
+            _handle_http_error(exc, "HTTP error fetching anime")
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(f"Network error fetching anime from AnimeGo: {exc}", source="animego") from exc
+            raise ProviderError(f"Network error fetching anime from AnimeGo: {exc}", provider="animego") from exc
 
         try:
             parsed = page.parse()
@@ -238,7 +297,7 @@ class _AnimeGoTemplate:
         else:
             genres = []
 
-        extra: AnimeExtra = {
+        extra: dict[str, Any] = {
             "raw_response": raw_json,
             "genres": genres,
         }
@@ -260,37 +319,37 @@ class _AnimeGoTemplate:
                     pass
 
         url = f"https://animego.me/anime/{slug}"
+        final_id = str(parsed.get("id") or anime_id)
         return Anime(
-            id=str(parsed.get("id") or anime_id),
+            id=final_id,
             title=parsed.get("title", ""),
             url=url,
             thumbnail=parsed.get("thumbnail"),
             description=parsed.get("description", ""),
             genres=genres,
             extra=extra,
-            _client=self,
         )
 
-    @transfunction
-    def get_episodes(self: Any, target: Union[Anime, SearchResult, OngoingResult, str, int]) -> list[Episode]:
+    async def get_episodes(
+        self,
+        target: Union[Anime, SearchResult, OngoingResult, str, int],
+    ) -> list[Episode]:
         _, anime_id = _normalize_slug_and_id(target)
         anime_title = (
             getattr(target, "title", "Фильм")
             if isinstance(target, (Anime, SearchResult, OngoingResult))
             else "Фильм"
         )
-
+        headers = {"X-Requested-With": "XMLHttpRequest"}
         try:
-            with sync_context:
-                page = PageEpisode.fetch(self.http, anime_id=anime_id)
-            with async_context:
-                page = await_it(PageEpisode.async_fetch(self.http, anime_id=anime_id))
+            page = await PageEpisode.async_fetch(self.http, anime_id=str(anime_id), headers=headers)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return []
-            raise SourceError(f"HTTP error fetching episodes: {exc}", source="animego") from exc
+            _handle_http_error(exc, "HTTP error fetching episodes")
+            return []
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(f"Network error fetching episodes: {exc}", source="animego") from exc
+            raise ProviderError(f"Network error fetching episodes: {exc}", provider="animego") from exc
 
         try:
             parsed = page.parse()
@@ -308,7 +367,6 @@ class _AnimeGoTemplate:
                         ordinal=1,
                         anime_id=str(anime_id),
                         extra={"is_film": True, "videos": videos, "dubbers": parsed.get("dubbers", {})},
-                        _client=self,
                     )
                 ]
             return []
@@ -327,24 +385,40 @@ class _AnimeGoTemplate:
                     ordinal=int(num),
                     anime_id=str(anime_id),
                     extra=extra,
-                    _client=self,
                 )
             )
         return episodes
 
-    @transfunction
-    def get_sources(self: Any, target: Union[Episode, str, int]) -> list[Source]:
-        ep_id = str(target.id) if isinstance(target, Episode) else str(target)
+    async def get_sources(
+        self,
+        target: Union[Episode, str, int],
+    ) -> list[Source]:
+        ep_id = str(target.id) if isinstance(target, Episode) else str(target).strip()
         extra_data = getattr(target, "extra", {}) if isinstance(target, Episode) else {}
 
-        sources: list[Source] = []
-        context: SourceContext = {
+        context: dict[str, Any] = {
             "referer": "https://animego.me/",
             "headers": {"referer": "https://animego.me/"},
         }
 
+        # Direct player URL support
+        if isinstance(target, str) and (target.startswith("http://") or target.startswith("https://") or target.startswith("//")):
+            player_url = target if not target.startswith("//") else f"https:{target}"
+            return [
+                Source(
+                    id=f"direct_{abs(hash(player_url))}",
+                    title="Direct",
+                    url=player_url,
+                    episode_id=None,
+                    context=dict(context),
+                    extra={},
+                )
+            ]
+
+        # Single-episode film titles with direct player embeds
         if extra_data.get("is_film") and "videos" in extra_data:
             dubbers = extra_data.get("dubbers") or {}
+            sources: list[Source] = []
             for vid in extra_data["videos"]:
                 player_url = vid.get("player", "")
                 if player_url:
@@ -356,25 +430,23 @@ class _AnimeGoTemplate:
                             title=title,
                             url=player_url,
                             episode_id=ep_id,
-                            context=cast(SourceContext, dict(context)),
+                            context=dict(context),
                             extra=dict(vid),
-                            _client=self,
                         )
                     )
             if sources:
                 return sources
 
+        headers = {"X-Requested-With": "XMLHttpRequest"}
         try:
-            with sync_context:
-                page = PageSource.fetch(self.http, episode_id=ep_id)
-            with async_context:
-                page = await_it(PageSource.async_fetch(self.http, episode_id=ep_id))
+            page = await PageSource.async_fetch(self.http, episode_id=ep_id, headers=headers)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return []
-            raise SourceError(f"HTTP error fetching sources: {exc}", source="animego") from exc
+            _handle_http_error(exc, "HTTP error fetching sources")
+            return []
         except (httpx.TransportError, httpx.NetworkError) as exc:
-            raise SourceError(f"Network error fetching sources: {exc}", source="animego") from exc
+            raise ProviderError(f"Network error fetching sources: {exc}", provider="animego") from exc
 
         try:
             parsed = page.parse()
@@ -383,6 +455,7 @@ class _AnimeGoTemplate:
 
         videos = parsed.get("videos") or []
         dubbers = parsed.get("dubbers") or {}
+        sources = []
         for item in videos:
             url = item.get("url") or ""
             dub_id = str(item.get("data_provide_dubbing", ""))
@@ -399,45 +472,51 @@ class _AnimeGoTemplate:
                         title=title,
                         url=url,
                         episode_id=ep_id,
-                        context=cast(SourceContext, dict(context)),
+                        context=dict(context),
                         extra=dict(item),
-                        _client=self,
                     )
                 )
         return sources
 
-    @transfunction
-    def get_media(
-        self: Any,
-        target: Union[Source, str],
-        *,
-        headers: Optional[dict[str, str]] = None,
-        cookies: Optional[dict[str, str]] = None,
-        timeout: Optional[float] = None,
-        **kwargs: Any,
-    ) -> Media:
-        url = target.url if isinstance(target, Source) else str(target)
-        context = cast(SourceContext, dict(target.context)) if isinstance(target, Source) else cast(SourceContext, {})
-        call_kwargs: dict[str, Any] = dict(kwargs)
-        if headers is not None:
-            call_kwargs["headers"] = headers
-        if cookies is not None:
-            call_kwargs["cookies"] = cookies
-        if timeout is not None:
-            call_kwargs["timeout"] = timeout
-
-        with sync_context:
-            return default_registry.extract(url, context=context, client=self.http, **call_kwargs)
-        with async_context:
-            return await_it(default_registry.a_extract(url, context=context, client=self.http, **call_kwargs))
-
-    @transfunction
-    def get_by_shikimori_id(self: Any, id: Union[int, str]) -> Anime:
+    async def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
         shiki_url = f"https://shikimori.one/api/animes/{id}"
-        with sync_context:
-            data = _fetch_shikimori_sync(shiki_url, self.http)
-        with async_context:
-            data = await_it(_fetch_shikimori_async(shiki_url, self.http))
+        headers = {"User-Agent": "anicli-api/2.0"}
+
+        data: Optional[dict[str, Any]] = None
+        # Try self.http first (supports injected MockTransport and configured proxies)
+        try:
+            r = await self.http.get(shiki_url, headers=headers)
+            if r.status_code == 404:
+                raise ContentNotFoundError(
+                    f"Anime with Shikimori ID {id} not found",
+                    url=shiki_url,
+                    status_code=404,
+                )
+            if r.is_success:
+                data = r.json()
+        except ContentNotFoundError:
+            raise
+        except Exception:
+            data = None
+
+        # Fallback to direct client if not MockTransport and previous call failed
+        is_mock = hasattr(self.http, "_transport") and isinstance(self.http._transport, httpx.MockTransport)
+        if data is None and not is_mock:
+            try:
+                async with httpx.AsyncClient(headers=headers, timeout=10.0, follow_redirects=True) as direct_client:
+                    r = await direct_client.get(shiki_url)
+                    if r.status_code == 404:
+                        raise ContentNotFoundError(
+                            f"Anime with Shikimori ID {id} not found",
+                            url=shiki_url,
+                            status_code=404,
+                        )
+                    if r.is_success:
+                        data = r.json()
+            except ContentNotFoundError:
+                raise
+            except Exception:
+                data = None
 
         if not data:
             raise ContentNotFoundError(f"Anime with Shikimori ID {id} not found", url=shiki_url)
@@ -446,68 +525,56 @@ class _AnimeGoTemplate:
         if not query:
             raise ContentNotFoundError(f"No title found from Shikimori ID {id}", url=shiki_url)
 
-        with sync_context:
-            results = self.search(query)
-        with async_context:
-            results = await_it(self.search(query))
-
+        results = await self.search(query)
         if not results:
             alt_query = data.get("name")
             if alt_query and alt_query != query:
-                with sync_context:
-                    results = self.search(alt_query)
-                with async_context:
-                    results = await_it(self.search(alt_query))
+                results = await self.search(alt_query)
 
         if not results:
             raise ContentNotFoundError(f"No AnimeGo match found for Shikimori ID {id} ('{query}')")
 
-        with sync_context:
-            anime = self.get_anime(results[0])
-        with async_context:
-            anime = await_it(self.get_anime(results[0]))
-
+        anime = await self.get_anime(results[0])
         shiki_id_val = int(id) if str(id).isdigit() else id
         anime.extra["shikimori_id"] = shiki_id_val
         return anime
 
 
 class SyncAnimeGo:
-    """Synchronous AnimeGo API extractor."""
+    """Synchronous adapter for AnimeGo provider (for backward compatibility)."""
 
     name: str = "animego"
     title: str = "AnimeGo"
+    BASE_URL: str = "https://animego.me"
     supports_shikimori: bool = True
     supports_ongoing: bool = True
     CAN_RESOLVE_SHIKIMORI: bool = True
 
-    search = _AnimeGoTemplate.search.get_usual_function()
-    ongoing = _AnimeGoTemplate.ongoing.get_usual_function()
-    get_anime = _AnimeGoTemplate.get_anime.get_usual_function()
-    get_episodes = _AnimeGoTemplate.get_episodes.get_usual_function()
-    get_sources = _AnimeGoTemplate.get_sources.get_usual_function()
-    get_media = _AnimeGoTemplate.get_media.get_usual_function()
-    get_by_shikimori_id = _AnimeGoTemplate.get_by_shikimori_id.get_usual_function()
-
     def __init__(
         self,
+        session: Any = None,
         *,
         client: httpx.Client | None = None,
-        proxy: str | None = None,
         headers: dict[str, str] | None = None,
-        session: Any = None,
+        proxy: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
         **kwargs: Any,
     ) -> None:
         self._proxy = proxy
-        if client is not None:
-            self.http = client
-        elif session is not None:
-            self.http = getattr(session, "client", session)
+        self.http = client or session or httpx.Client(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+        transport = getattr(self.http, "_transport", None)
+        if transport is not None and isinstance(transport, httpx.MockTransport):
+            self._async_client = httpx.AsyncClient(transport=transport)
         else:
-            self.http = Client(proxy=proxy, headers=headers, **kwargs)
+            self._async_client = httpx.AsyncClient(headers=headers, proxy=proxy, timeout=timeout, **kwargs)
+        self._provider = AnimeGo(http=self._async_client, proxy=proxy)
 
     @property
     def session(self) -> httpx.Client:
+        return self.http
+
+    @property
+    def client(self) -> httpx.Client:
         return self.http
 
     @property
@@ -515,8 +582,16 @@ class SyncAnimeGo:
         return self._proxy
 
     def close(self) -> None:
-        if hasattr(self.http, "close") and not getattr(self.http, "is_closed", False):
-            self.http.close()
+        try:
+            if hasattr(self.http, "close") and not getattr(self.http, "is_closed", False):
+                self.http.close()
+        except Exception:
+            pass
+        try:
+            if hasattr(self._async_client, "aclose") and not getattr(self._async_client, "is_closed", False):
+                asyncio.run(self._async_client.aclose())
+        except Exception:
+            pass
 
     def __enter__(self) -> SyncAnimeGo:
         return self
@@ -524,62 +599,23 @@ class SyncAnimeGo:
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.close()
 
+    def search(self, query: str, page: int = 1) -> list[SearchResult]:
+        return asyncio.run(self._provider.search(query, page=page))
 
-class AnimeGo:
-    """Asynchronous AnimeGo API extractor."""
+    def ongoing(self, page: int = 1) -> list[OngoingResult]:
+        return asyncio.run(self._provider.ongoing(page=page))
 
-    name: str = "animego"
-    title: str = "AnimeGo"
-    supports_shikimori: bool = True
-    supports_ongoing: bool = True
-    CAN_RESOLVE_SHIKIMORI: bool = True
+    def get_anime(self, target: Any) -> Anime:
+        return asyncio.run(self._provider.get_anime(target))
 
-    search = _AnimeGoTemplate.search.get_async_function()
-    ongoing = _AnimeGoTemplate.ongoing.get_async_function()
-    get_anime = _AnimeGoTemplate.get_anime.get_async_function()
-    get_episodes = _AnimeGoTemplate.get_episodes.get_async_function()
-    get_sources = _AnimeGoTemplate.get_sources.get_async_function()
-    get_media = _AnimeGoTemplate.get_media.get_async_function()
-    get_by_shikimori_id = _AnimeGoTemplate.get_by_shikimori_id.get_async_function()
+    def get_episodes(self, target: Any) -> list[Episode]:
+        return asyncio.run(self._provider.get_episodes(target))
 
-    def __init__(
-        self,
-        *,
-        client: httpx.AsyncClient | None = None,
-        async_client: httpx.AsyncClient | None = None,
-        proxy: str | None = None,
-        headers: dict[str, str] | None = None,
-        session: Any = None,
-        async_session: Any = None,
-        **kwargs: Any,
-    ) -> None:
-        self._proxy = proxy
-        c = client or async_client
-        s = async_session or session
-        if c is not None:
-            self.http = c
-        elif s is not None:
-            self.http = getattr(s, "client", s)
-        else:
-            self.http = AsyncClient(proxy=proxy, headers=headers, **kwargs)
+    def get_sources(self, target: Any) -> list[Source]:
+        return asyncio.run(self._provider.get_sources(target))
 
-    @property
-    def session(self) -> httpx.AsyncClient:
-        return self.http
-
-    @property
-    def proxy(self) -> str | None:
-        return self._proxy
-
-    async def aclose(self) -> None:
-        if hasattr(self.http, "aclose") and not getattr(self.http, "is_closed", False):
-            await self.http.aclose()
-
-    async def __aenter__(self) -> AnimeGo:
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        await self.aclose()
+    def get_by_shikimori_id(self, id: Union[int, str]) -> Anime:
+        return asyncio.run(self._provider.get_by_shikimori_id(id))
 
 
 __all__ = ["AnimeGo", "SyncAnimeGo"]

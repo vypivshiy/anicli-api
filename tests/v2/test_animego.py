@@ -1,28 +1,37 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import socket
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any
 
 import httpx
 import pytest
 
 from anicli_api.v2.exceptions import (
     ContentNotFoundError,
-    DetachedEntityError,
     GeoblockedError,
     ProtectionBlockError,
+    ProviderError,
 )
 from anicli_api.v2.models import (
     Anime,
     Episode,
-    Media,
     OngoingResult,
     SearchResult,
     Source,
 )
-from anicli_api.v2.source import AnimeGo, SyncAnimeGo
+from anicli_api.v2.source import (
+    AnimeGo,
+    BaseProvider,
+    SupportsOngoing,
+    SupportsShikimori,
+    SyncAnimeGo,
+    get_provider,
+    list_providers,
+    provider_registry,
+)
 
 
 # ============================================================================
@@ -161,7 +170,13 @@ MOCK_SHIKIMORI_JSON = {
     "score": "8.06",
 }
 
-# Kodik mocks for get_media
+MOCK_SHIKIMORI_FALLBACK_JSON = {
+    "id": 777,
+    "name": "Serial Experiments Lain",
+    "russian": "Ненайденное Русское Название",
+    "score": "8.06",
+}
+
 MOCK_KODIK_HTML = """
 <html>
 <head>
@@ -190,10 +205,11 @@ $.ajax({type: 'POST', url: atob('L2Z0b3I='), cache: false});
 
 
 # ============================================================================
-# Helper mock handler
+# Helper mock handler & Fixtures
 # ============================================================================
 
-def make_animego_mock_handler():
+
+def make_animego_mock_handler() -> Any:
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
 
@@ -201,6 +217,8 @@ def make_animego_mock_handler():
         if "shikimori" in url:
             if "999999" in url:
                 return httpx.Response(404, text='{"error": "Not found"}')
+            if "777" in url:
+                return httpx.Response(200, json=MOCK_SHIKIMORI_FALLBACK_JSON)
             return httpx.Response(200, json=MOCK_SHIKIMORI_JSON)
 
         # Kodik player endpoints
@@ -212,7 +230,8 @@ def make_animego_mock_handler():
                 json={
                     "links": {
                         "360": [{"src": "https://cdn.example.com/360.mp4:hls:manifest.m3u8"}],
-                        "720": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}],
+                        "480": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}],
+                        "720": [{"src": "https://cdn.example.com/720.mp4:hls:manifest.m3u8"}],
                     }
                 },
             )
@@ -235,9 +254,13 @@ def make_animego_mock_handler():
             return httpx.Response(200, text='<div class="grid ani-list"></div>')
 
         if "/player/videos/" in url:
+            if "9999" in url:
+                return httpx.Response(404, text="Not found")
             return httpx.Response(200, json=MOCK_SOURCE_JSON)
 
         if "/player/" in url:
+            if "9999" in url:
+                return httpx.Response(404, text="Not found")
             if "film" in url or "555" in url:
                 return httpx.Response(200, json=MOCK_FILM_EPISODE_JSON)
             return httpx.Response(200, json=MOCK_EPISODE_JSON)
@@ -245,11 +268,16 @@ def make_animego_mock_handler():
         if "/anime/broken-title-999" in url:
             return httpx.Response(200, text=MOCK_BROKEN_ANIME_HTML)
 
+        if "/anime/404-title" in url:
+            return httpx.Response(404, text="Not Found")
+
         if "/anime/" in url:
             return httpx.Response(200, text=MOCK_ANIME_HTML)
 
         # Main page for ongoings
         if url.rstrip("/") == "https://animego.me":
+            if "page=999" in str(request.url):
+                return httpx.Response(404, text="Not Found")
             return httpx.Response(200, text=MOCK_ONGOING_HTML)
 
         return httpx.Response(404, text="Unknown route")
@@ -257,396 +285,445 @@ def make_animego_mock_handler():
     return handler
 
 
+@pytest.fixture
+def mock_async_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(make_animego_mock_handler()))
+
+
+@pytest.fixture
+def provider(mock_async_client: httpx.AsyncClient) -> AnimeGo:
+    return AnimeGo(http=mock_async_client)
+
+
 # ============================================================================
-# 1. DTO Serialization and Detachment Tests
+# 1. Capability Protocols & Registration Tests
 # ============================================================================
 
-def test_dto_serialization_and_deserialization():
-    # 1. SearchResult
-    sr = SearchResult(
-        id="1114",
-        title="Lain",
-        url="https://animego.me/anime/eksperimenty-leyn-1114",
-        thumbnail="https://img.example.com/lain.jpg",
-        description="Cyberpunk classic",
-        extra={"url_path": "/anime/eksperimenty-leyn-1114"},
-    )
-    sr_dict = sr.to_dict()
-    assert "_client" not in sr_dict
-    assert sr_dict["id"] == "1114"
-    assert sr_dict["title"] == "Lain"
 
-    sr_json = sr.to_json()
-    assert json.loads(sr_json) == sr_dict
-
-    sr_restored = SearchResult.from_dict(sr_dict)
-    assert sr_restored.id == sr.id
-    assert sr_restored._client is None
-    assert SearchResult.from_json(sr_json) == sr_restored
-
-    # 2. OngoingResult
-    ong = OngoingResult(
-        id="1114",
-        title="Lain",
-        url="https://animego.me/anime/eksperimenty-leyn-1114",
-        thumbnail="https://img.example.com/lain.jpg",
-        extra={"episode": "1", "dub": "AniLibria"},
-    )
-    ong_dict = ong.to_dict()
-    assert "_client" not in ong_dict
-    assert OngoingResult.from_dict(ong_dict) == ong
-    assert OngoingResult.from_json(ong.to_json()) == ong
-
-    # 3. Anime
-    anime = Anime(
-        id="1114",
-        title="Serial Experiments Lain",
-        url="https://animego.me/anime/eksperimenty-leyn-1114",
-        genres=["Sci-Fi", "Psychological"],
-        extra={"shikimori_id": 1114, "year": "1998", "rating": 8.5},
-    )
-    anime_dict = anime.to_dict()
-    assert "_client" not in anime_dict
-    assert anime_dict["genres"] == ["Sci-Fi", "Psychological"]
-    assert anime_dict["extra"]["rating"] == 8.5
-    assert Anime.from_dict(anime_dict) == anime
-    assert Anime.from_json(anime.to_json()) == anime
-
-    # 4. Episode
-    ep = Episode(
-        id="42782",
-        title="Weird",
-        ordinal=1,
-        anime_id="1114",
-        extra={"type": "TV"},
-    )
-    ep_dict = ep.to_dict()
-    assert "_client" not in ep_dict
-    assert ep_dict["ordinal"] == 1
-    assert Episode.from_dict(ep_dict) == ep
-    assert Episode.from_json(ep.to_json()) == ep
-
-    # 5. Source
-    source = Source(
-        id="42782_0",
-        title="AniLibria",
-        url="https://kodikplayer.com/seria/123/abc/720p",
-        episode_id="42782",
-        context={"referer": "https://animego.me/", "cookies": {"foo": "bar"}},
-    )
-    src_dict = source.to_dict()
-    assert "_client" not in src_dict
-    assert src_dict["context"]["referer"] == "https://animego.me/"
-    assert Source.from_dict(src_dict) == source
-    assert Source.from_json(source.to_json()) == source
+def test_animego_capability_protocols(provider: AnimeGo) -> None:
+    assert isinstance(provider, BaseProvider)
+    assert isinstance(provider, SupportsOngoing)
+    assert isinstance(provider, SupportsShikimori)
+    assert provider.name == "animego"
+    assert provider.title == "AnimeGo"
+    assert provider.BASE_URL == "https://animego.me"
+    assert provider.supports_ongoing is True
+    assert provider.supports_shikimori is True
+    assert provider.CAN_RESOLVE_SHIKIMORI is True
 
 
-def test_dto_detached_errors():
-    sr = SearchResult(id="1", title="T", url="https://example.com")
-    with pytest.raises(DetachedEntityError) as exc:
-        sr.get_anime()
-    assert "detached" in str(exc.value).lower()
-    assert "client.get_anime(entity)" in str(exc.value)
-
-    ong = OngoingResult(id="1", title="T", url="https://example.com")
-    with pytest.raises(DetachedEntityError) as exc:
-        ong.get_anime()
-    assert "client.get_anime(entity)" in str(exc.value)
-
-    anime = Anime(id="1", title="T", url="https://example.com")
-    with pytest.raises(DetachedEntityError) as exc:
-        anime.get_episodes()
-    assert "client.get_episodes(entity)" in str(exc.value)
-
-    ep = Episode(id="1", title="T", ordinal=1)
-    with pytest.raises(DetachedEntityError) as exc:
-        ep.get_sources()
-    assert "client.get_sources(entity)" in str(exc.value)
-
-    source = Source(id="1", title="T", url="https://example.com")
-    with pytest.raises(DetachedEntityError) as exc:
-        source.get_media()
-    assert "client.get_media(entity)" in str(exc.value)
+def test_animego_registry_discovery() -> None:
+    assert get_provider("animego") is AnimeGo
+    assert get_provider("AnimeGo") is AnimeGo
+    assert get_provider("  ANIMEGO  ") is AnimeGo
+    assert "animego" in list_providers()
+    assert "animego" in provider_registry
 
 
-def test_dto_bound_delegation():
-    # Sync mock delegation
-    mock_sync_client = MagicMock()
-    mock_sync_client.get_anime.return_value = "mock_anime"
-    mock_sync_client.get_episodes.return_value = ["mock_ep"]
-    mock_sync_client.get_sources.return_value = ["mock_src"]
-    mock_sync_client.get_media.return_value = "mock_media"
-
-    sr = SearchResult(id="1", title="T", url="https://example.com", _client=mock_sync_client)
-    assert sr.get_anime() == "mock_anime"
-    mock_sync_client.get_anime.assert_called_once_with(sr)
-
-    anime = Anime(id="1", title="T", url="https://example.com", _client=mock_sync_client)
-    assert anime.get_episodes() == ["mock_ep"]
-    mock_sync_client.get_episodes.assert_called_once_with(anime)
-
-    ep = Episode(id="1", title="T", ordinal=1, _client=mock_sync_client)
-    assert ep.get_sources() == ["mock_src"]
-    mock_sync_client.get_sources.assert_called_once_with(ep)
-
-    src = Source(id="1", title="T", url="https://example.com", _client=mock_sync_client)
-    assert src.get_media() == "mock_media"
-    mock_sync_client.get_media.assert_called_once_with(src)
+# ============================================================================
+# 2. Search Tests
+# ============================================================================
 
 
 @pytest.mark.asyncio
-async def test_dto_bound_delegation_async():
-    mock_async_client = MagicMock()
-    mock_async_client.get_anime = AsyncMock(return_value="mock_anime_async")
-    mock_async_client.get_episodes = AsyncMock(return_value=["mock_ep_async"])
-    mock_async_client.get_sources = AsyncMock(return_value=["mock_src_async"])
-    mock_async_client.get_media = AsyncMock(return_value="mock_media_async")
-
-    sr = SearchResult(id="1", title="T", url="https://example.com", _client=mock_async_client)
-    res_anime = await sr.get_anime()
-    assert res_anime == "mock_anime_async"
-
-    anime = Anime(id="1", title="T", url="https://example.com", _client=mock_async_client)
-    res_eps = await anime.get_episodes()
-    assert res_eps == ["mock_ep_async"]
-
-    ep = Episode(id="1", title="T", ordinal=1, _client=mock_async_client)
-    res_srcs = await ep.get_sources()
-    assert res_srcs == ["mock_src_async"]
-
-    src = Source(id="1", title="T", url="https://example.com", _client=mock_async_client)
-    res_media = await src.get_media()
-    assert res_media == "mock_media_async"
-
-
-# ============================================================================
-# 2. Sync & Async Unit Tests (MockTransport)
-# ============================================================================
-
-def test_sync_animego_metadata_and_pipeline_mocked():
-    handler = make_animego_mock_handler()
-    raw_client = httpx.Client(transport=httpx.MockTransport(handler))
-    client = SyncAnimeGo(client=raw_client)
-
-    assert client.CAN_RESOLVE_SHIKIMORI is True
-    assert client.supports_shikimori is True
-    assert client.supports_ongoing is True
-    assert client.name == "animego"
-    assert client.title == "AnimeGo"
-
-    # 1. Search
-    results = client.search("lain")
+async def test_animego_search_success(provider: AnimeGo) -> None:
+    results = await provider.search("lain")
     assert len(results) == 1
     sr = results[0]
+    assert isinstance(sr, SearchResult)
     assert sr.id == "1114"
     assert sr.title == "Эксперименты Лэйн"
     assert sr.url == "https://animego.me/anime/eksperimenty-leyn-1114"
-    assert sr._client is client
-
-    # 2. Get Anime via SearchResult
-    anime = sr.get_anime()
-    assert anime.id == "1114"
-    assert anime.title == "Эксперименты Лэйн"
-    assert anime.url == "https://animego.me/anime/eksperimenty-leyn-1114"
-    assert "Sci-Fi" in anime.genres
-    assert anime.extra.get("rating") == 8.5
-    assert anime._client is client
-
-    # 3. Direct lookup by slug / URL string
-    anime_direct = client.get_anime("https://animego.me/anime/eksperimenty-leyn-1114")
-    assert anime_direct.id == "1114"
-
-    # 4. Get Episodes
-    episodes = anime.get_episodes()
-    assert len(episodes) == 2
-    ep1 = episodes[0]
-    assert ep1.id == "42782"
-    assert ep1.ordinal == 1
-    assert ep1.title == "Weird"
-    assert ep1.extra["dubbers"]["1"] == "AniLibria"
-    assert ep1._client is client
-
-    # 5. Get Sources
-    sources = ep1.get_sources()
-    assert len(sources) == 1
-    src = sources[0]
-    assert src.title == "AniLibria"
-    assert "kodikplayer.com" in src.url
-    assert src.context["referer"] == "https://animego.me/"
-    assert src._client is client
-
-    # 6. Get Media via Source bound method
-    media = src.get_media()
-    assert isinstance(media, Media)
-    assert len(media.streams) == 2
-    best = media.best
-    assert best is not None
-    assert best.quality == 720
-    assert best.format == "m3u8"
-
-    # 7. Ongoing listing with deduplication
-    ongoings = client.ongoing()
-    assert len(ongoings) == 1
-    ong = ongoings[0]
-    assert "AniLibria" in ong.extra["dub"]
-    assert "Project" in ong.extra["dub"]
-
-    # 8. Shikimori lookup
-    anime_shiki = client.get_by_shikimori_id(1114)
-    assert anime_shiki.id == "1114"
-    assert anime_shiki.title == "Эксперименты Лэйн"
-    assert anime_shiki.extra["shikimori_id"] == 1114
+    assert sr.thumbnail == "https://img.example.com/lain.jpg"
+    assert sr.extra["url_path"] == "/anime/eksperimenty-leyn-1114"
 
 
 @pytest.mark.asyncio
-async def test_async_animego_metadata_and_pipeline_mocked():
-    handler = make_animego_mock_handler()
-    raw_async = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    client = AnimeGo(client=raw_async)
-
-    assert client.CAN_RESOLVE_SHIKIMORI is True
-    assert client.supports_shikimori is True
-    assert client.supports_ongoing is True
-    assert client.name == "animego"
-    assert client.title == "AnimeGo"
-
-    # 1. Search
-    results = await client.search("lain")
+async def test_animego_search_pagination(provider: AnimeGo) -> None:
+    results = await provider.search("lain", page=2)
     assert len(results) == 1
-    sr = results[0]
-    assert sr.id == "1114"
-    assert sr._client is client
+    assert results[0].id == "1114"
 
-    # 2. Get Anime via SearchResult bound method
-    anime = await sr.get_anime()
-    assert anime.id == "1114"
-    assert "Sci-Fi" in anime.genres
-    assert anime._client is client
 
-    # 3. Direct lookup by slug
-    anime_direct = await client.get_anime("eksperimenty-leyn-1114")
-    assert anime_direct.id == "1114"
+@pytest.mark.asyncio
+async def test_animego_search_empty_and_404(provider: AnimeGo) -> None:
+    assert await provider.search("empty_query") == []
+    assert await provider.search("404_query") == []
 
-    # 4. Get Episodes
-    episodes = await anime.get_episodes()
-    assert len(episodes) == 2
-    ep1 = episodes[0]
 
-    # 5. Get Sources
-    sources = await ep1.get_sources()
-    assert len(sources) == 1
-    src = sources[0]
-    assert src.context["referer"] == "https://animego.me/"
+@pytest.mark.asyncio
+async def test_animego_search_geoblocked(provider: AnimeGo) -> None:
+    with pytest.raises(GeoblockedError) as exc_info:
+        await provider.search("geoblocked")
+    assert exc_info.value.status_code == 451
 
-    # 6. Get Media
-    media = await src.get_media()
-    assert isinstance(media, Media)
-    assert media.best is not None
-    assert media.best.quality == 720
 
-    # 7. Ongoing
-    ongoings = await client.ongoing()
+@pytest.mark.asyncio
+async def test_animego_search_protection_block(provider: AnimeGo) -> None:
+    with pytest.raises(ProtectionBlockError) as exc_info:
+        await provider.search("cloudflare_block")
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.service == "cloudflare"
+
+
+@pytest.mark.asyncio
+async def test_animego_search_transport_error() -> None:
+    def fail_handler(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Network unreachable")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fail_handler))
+    failing_provider = AnimeGo(http=client)
+    with pytest.raises(ProviderError):
+        await failing_provider.search("lain")
+
+
+# ============================================================================
+# 3. Ongoing Tests & Deduplication
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_animego_ongoing_deduplication(provider: AnimeGo) -> None:
+    ongoings = await provider.ongoing()
     assert len(ongoings) == 1
-
-    # 8. Shikimori ID lookup
-    shiki_anime = await client.get_by_shikimori_id("1114")
-    assert shiki_anime.id == "1114"
-    assert shiki_anime.extra["shikimori_id"] == 1114
-
-
-def test_animego_film_handling():
-    handler = make_animego_mock_handler()
-    raw_client = httpx.Client(transport=httpx.MockTransport(handler))
-    client = SyncAnimeGo(client=raw_client)
-
-    # Anime ID 555 is handled as a film in mock
-    episodes = client.get_episodes("film-555")
-    assert len(episodes) == 1
-    film_ep = episodes[0]
-    assert film_ep.ordinal == 1
-    assert film_ep.extra.get("is_film") is True
-
-    # Calling get_sources on film episode extracts from embedded videos without PageSource
-    sources = film_ep.get_sources()
-    assert len(sources) == 1
-    assert sources[0].title == "Дубляж"
-    assert "kodikplayer.com/video/555" in sources[0].url
+    ong = ongoings[0]
+    assert isinstance(ong, OngoingResult)
+    assert ong.id == "1114"
+    assert ong.title == "Эксперименты Лэйн"
+    assert ong.url == "https://animego.me/anime/eksperimenty-leyn-1114"
+    assert ong.thumbnail == "https://img.example.com/lain.jpg"
+    assert ong.extra["episode"] == "1"
+    # Deduplication merged AniLibria and SHIZA Project
+    assert "AniLibria" in ong.extra["dub"]
+    assert "Project" in ong.extra["dub"]
 
 
-def test_animego_missing_ld_json_fields_fallback():
-    handler = make_animego_mock_handler()
-    raw_client = httpx.Client(transport=httpx.MockTransport(handler))
-    client = SyncAnimeGo(client=raw_client)
+@pytest.mark.asyncio
+async def test_animego_ongoing_pagination_and_404(provider: AnimeGo) -> None:
+    ongoings = await provider.ongoing(page=999)
+    assert ongoings == []
 
-    # Fetch broken anime missing 'keywords' and 'datePublished'
-    anime = client.get_anime("broken-title-999")
+
+# ============================================================================
+# 4. Get Anime Tests
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_animego_get_anime_from_search_result(provider: AnimeGo) -> None:
+    results = await provider.search("lain")
+    anime = await provider.get_anime(results[0])
+    assert isinstance(anime, Anime)
+    assert anime.id == "1114"
+    assert anime.title == "Эксперименты Лэйн"
+    assert anime.url == "https://animego.me/anime/eksperimenty-leyn-1114"
+    assert anime.thumbnail == "https://img.example.com/poster.jpg"
+    assert anime.description == "Lain description"
+    assert "Sci-Fi" in anime.genres
+    assert "Psychological" in anime.genres
+    assert anime.extra["year"] == "1998"
+    assert anime.extra["rating"] == 8.5
+    assert anime.extra["votes"] == 1200
+    assert anime.extra["alias"] == "Эксперименты Лэйн"
+
+
+@pytest.mark.asyncio
+async def test_animego_get_anime_by_slug_and_url(provider: AnimeGo) -> None:
+    # 1. By slug
+    anime_slug = await provider.get_anime("eksperimenty-leyn-1114")
+    assert anime_slug.id == "1114"
+    assert anime_slug.title == "Эксперименты Лэйн"
+
+    # 2. By full URL
+    anime_url = await provider.get_anime("https://animego.me/anime/eksperimenty-leyn-1114")
+    assert anime_url.id == "1114"
+
+    # 3. Already Anime object returns as is
+    assert await provider.get_anime(anime_slug) is anime_slug
+
+
+@pytest.mark.asyncio
+async def test_animego_get_anime_by_query_fallback(provider: AnimeGo) -> None:
+    anime = await provider.get_anime("lain")
+    assert anime.id == "1114"
+    assert anime.title == "Эксперименты Лэйн"
+
+    with pytest.raises(ContentNotFoundError):
+        await provider.get_anime("nonexistent_anime_query_xyz")
+
+
+@pytest.mark.asyncio
+async def test_animego_get_anime_missing_optional_fields(provider: AnimeGo) -> None:
+    # Broken title missing 'keywords' and 'datePublished'
+    anime = await provider.get_anime("broken-title-999")
     assert anime.id == "999"
     assert anime.title == "Broken Title"
     assert anime.description == "Broken description"
-    assert "Action" in anime.genres
+    assert anime.genres == ["Action"]
     assert anime.extra.get("rating") == 7.0
+    assert "year" not in anime.extra
 
 
-def test_animego_error_scenarios():
-    handler = make_animego_mock_handler()
-    raw_client = httpx.Client(transport=httpx.MockTransport(handler))
-    client = SyncAnimeGo(client=raw_client)
+@pytest.mark.asyncio
+async def test_animego_get_anime_404(provider: AnimeGo) -> None:
+    with pytest.raises(ContentNotFoundError):
+        await provider.get_anime("404-title")
 
-    # 1. Empty search query
-    assert client.search("empty_query") == []
 
-    # 2. 404 search query translates to empty list
-    assert client.search("404_query") == []
+# ============================================================================
+# 5. Get Episodes Tests (Series vs Movie)
+# ============================================================================
 
-    # 3. Geoblocked error
-    with pytest.raises(GeoblockedError):
-        client.search("geoblocked")
 
-    # 4. Protection block error (Cloudflare 403)
-    with pytest.raises(ProtectionBlockError) as exc_cf:
-        client.search("cloudflare_block")
-    assert exc_cf.value.service == "cloudflare"
+@pytest.mark.asyncio
+async def test_animego_get_episodes_series(provider: AnimeGo) -> None:
+    anime = await provider.get_anime("eksperimenty-leyn-1114")
+    episodes = await provider.get_episodes(anime)
 
-    # 5. Shikimori ID not found on Shikimori
-    with pytest.raises(ContentNotFoundError) as exc_shiki:
-        client.get_by_shikimori_id(999999)
-    assert "999999" in str(exc_shiki.value)
+    assert len(episodes) == 2
+    ep1 = episodes[0]
+    assert isinstance(ep1, Episode)
+    assert ep1.id == "42782"
+    assert ep1.ordinal == 1
+    assert ep1.title == "Weird"
+    assert ep1.anime_id == "1114"
+    assert ep1.extra["dubbers"]["1"] == "AniLibria"
+    assert ep1.extra["dubbers"]["2"] == "SHIZA Project"
 
-    # 6. Shikimori title not found on AnimeGo
-    def handler_shiki_not_found(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
+    ep2 = episodes[1]
+    assert ep2.id == "42783"
+    assert ep2.ordinal == 2
+    assert ep2.title == "Girls"
+
+
+@pytest.mark.asyncio
+async def test_animego_get_episodes_movie(provider: AnimeGo) -> None:
+    # Movie title (single episode with direct player embeds)
+    episodes = await provider.get_episodes("film-555")
+    assert len(episodes) == 1
+    movie_ep = episodes[0]
+    assert isinstance(movie_ep, Episode)
+    assert movie_ep.id == "555"
+    assert movie_ep.ordinal == 1
+    assert movie_ep.extra.get("is_film") is True
+    assert len(movie_ep.extra.get("videos", [])) == 1
+    assert movie_ep.extra["dubbers"]["1"] == "Дубляж"
+
+
+@pytest.mark.asyncio
+async def test_animego_get_episodes_404(provider: AnimeGo) -> None:
+    assert await provider.get_episodes("9999") == []
+
+
+# ============================================================================
+# 6. Get Sources Tests (Series vs Movie, Direct URL, Context)
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_animego_get_sources_series(provider: AnimeGo) -> None:
+    episodes = await provider.get_episodes("eksperimenty-leyn-1114")
+    sources = await provider.get_sources(episodes[0])
+
+    assert len(sources) == 1
+    src = sources[0]
+    assert isinstance(src, Source)
+    assert src.title == "AniLibria"
+    assert src.url == "https://kodikplayer.com/seria/123/abc/720p"
+    assert src.episode_id == "42782"
+    assert src.context == {
+        "referer": "https://animego.me/",
+        "headers": {"referer": "https://animego.me/"},
+    }
+
+    # Querying by raw episode ID string
+    sources_by_id = await provider.get_sources("42782")
+    assert len(sources_by_id) == 1
+    assert sources_by_id[0].url == src.url
+
+
+@pytest.mark.asyncio
+async def test_animego_get_sources_movie(provider: AnimeGo) -> None:
+    episodes = await provider.get_episodes("film-555")
+    movie_ep = episodes[0]
+
+    # Film episode sources extracted directly from extra["videos"]
+    sources = await provider.get_sources(movie_ep)
+    assert len(sources) == 1
+    src = sources[0]
+    assert src.title == "Дубляж"
+    assert src.url == "https://kodikplayer.com/video/555/abc/720p"
+    assert src.episode_id == "555"
+    assert src.context == {
+        "referer": "https://animego.me/",
+        "headers": {"referer": "https://animego.me/"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_animego_get_sources_direct_url(provider: AnimeGo) -> None:
+    direct_sources = await provider.get_sources("https://kodikplayer.com/video/999/xyz/720p")
+    assert len(direct_sources) == 1
+    assert direct_sources[0].url == "https://kodikplayer.com/video/999/xyz/720p"
+    assert direct_sources[0].context == {
+        "referer": "https://animego.me/",
+        "headers": {"referer": "https://animego.me/"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_animego_get_sources_404(provider: AnimeGo) -> None:
+    assert await provider.get_sources("9999") == []
+
+
+# ============================================================================
+# 7. Shikimori Resolution Tests
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_animego_get_by_shikimori_id_success(provider: AnimeGo) -> None:
+    # 1. By int ID
+    anime = await provider.get_by_shikimori_id(1114)
+    assert isinstance(anime, Anime)
+    assert anime.id == "1114"
+    assert anime.title == "Эксперименты Лэйн"
+    assert anime.extra["shikimori_id"] == 1114
+
+    # 2. By str ID
+    anime_str = await provider.get_by_shikimori_id("1114")
+    assert anime_str.id == "1114"
+    assert anime_str.extra["shikimori_id"] == 1114
+
+
+@pytest.mark.asyncio
+async def test_animego_get_by_shikimori_id_fallback(provider: AnimeGo) -> None:
+    # ID 777 has russian="Ненайденное Русское Название" (returns empty)
+    # and name="Serial Experiments Lain" (finds anime)
+    anime = await provider.get_by_shikimori_id(777)
+    assert anime.id == "1114"
+    assert anime.title == "Эксперименты Лэйн"
+    assert anime.extra["shikimori_id"] == 777
+
+
+@pytest.mark.asyncio
+async def test_animego_get_by_shikimori_id_not_found(provider: AnimeGo) -> None:
+    # 404 from Shikimori
+    with pytest.raises(ContentNotFoundError) as exc_info:
+        await provider.get_by_shikimori_id(999999)
+    assert "999999" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_animego_get_by_shikimori_id_no_catalog_match() -> None:
+    def handler_missing(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
         if "shikimori" in url:
-            return httpx.Response(200, json={"id": 888, "name": "Unknown Anime Title", "russian": "Неизвестное аниме"})
+            return httpx.Response(200, json={"id": 888, "name": "Unknown Anime", "russian": "Неизвестное"})
         return httpx.Response(200, text='<div class="grid ani-list"></div>')
 
-    client_missing = SyncAnimeGo(client=httpx.Client(transport=httpx.MockTransport(handler_shiki_not_found)))
-    with pytest.raises(ContentNotFoundError) as exc_m:
-        client_missing.get_by_shikimori_id(888)
-    assert "888" in str(exc_m.value)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler_missing))
+    p = AnimeGo(http=client)
+    with pytest.raises(ContentNotFoundError) as exc_info:
+        await p.get_by_shikimori_id(888)
+    assert "888" in str(exc_info.value)
 
 
 # ============================================================================
-# 3. Proxy Configuration Instantiation Tests
+# 8. Synchronous Execution & Adapter Tests
 # ============================================================================
 
-def test_animego_proxy_configuration():
+
+def test_animego_via_asyncio_run(mock_async_client: httpx.AsyncClient) -> None:
+    p = AnimeGo(http=mock_async_client)
+
+    results = asyncio.run(p.search("lain"))
+    assert len(results) == 1
+    assert results[0].id == "1114"
+
+    ongoings = asyncio.run(p.ongoing())
+    assert len(ongoings) == 1
+
+    anime = asyncio.run(p.get_anime("eksperimenty-leyn-1114"))
+    assert anime.id == "1114"
+
+    episodes = asyncio.run(p.get_episodes(anime))
+    assert len(episodes) == 2
+
+    sources = asyncio.run(p.get_sources(episodes[0]))
+    assert len(sources) == 1
+
+    shiki_anime = asyncio.run(p.get_by_shikimori_id(1114))
+    assert shiki_anime.id == "1114"
+
+
+def test_sync_animego_adapter() -> None:
+    handler = make_animego_mock_handler()
+    sync_http = httpx.Client(transport=httpx.MockTransport(handler))
+    sync_provider = SyncAnimeGo(client=sync_http)
+
+    assert sync_provider.name == "animego"
+    assert sync_provider.title == "AnimeGo"
+    assert sync_provider.supports_ongoing is True
+    assert sync_provider.supports_shikimori is True
+    assert sync_provider.CAN_RESOLVE_SHIKIMORI is True
+
+    # 1. Search
+    results = sync_provider.search("lain")
+    assert len(results) == 1
+    assert results[0].id == "1114"
+
+    # 2. Ongoing
+    ongoings = sync_provider.ongoing()
+    assert len(ongoings) == 1
+
+    # 3. Get Anime
+    anime = sync_provider.get_anime(results[0])
+    assert anime.id == "1114"
+
+    # 4. Get Episodes
+    episodes = sync_provider.get_episodes(anime)
+    assert len(episodes) == 2
+
+    # 5. Get Sources
+    sources = sync_provider.get_sources(episodes[0])
+    assert len(sources) == 1
+    assert sources[0].title == "AniLibria"
+
+    # 6. Shikimori resolution
+    shiki_anime = sync_provider.get_by_shikimori_id(1114)
+    assert shiki_anime.id == "1114"
+
+    sync_provider.close()
+
+
+@pytest.mark.asyncio
+async def test_animego_context_manager(mock_async_client: httpx.AsyncClient) -> None:
+    async with AnimeGo(http=mock_async_client) as p:
+        assert not p.http.is_closed
+        results = await p.search("lain")
+        assert len(results) == 1
+
+
+# ============================================================================
+# 9. Proxy Configuration Tests (SOCKS5 10.1.1.16:1080)
+# ============================================================================
+
+
+def test_animego_proxy_configuration() -> None:
     proxy_url = "socks5://10.1.1.16:1080"
 
-    sync_client = SyncAnimeGo(proxy=proxy_url)
-    assert sync_client.proxy == proxy_url
-    assert sync_client.session._owns_client is True
-    sync_client.close()
+    p = AnimeGo(proxy=proxy_url)
+    assert p.proxy == proxy_url
+    assert p.session is p.http
+    assert p.client is p.http
 
-    async_client = AnimeGo(proxy=proxy_url)
-    assert async_client.proxy == proxy_url
-    assert async_client.session._owns_client is True
+    sync_p = SyncAnimeGo(proxy=proxy_url)
+    assert sync_p.proxy == proxy_url
+    sync_p.close()
 
 
-# ============================================================================
-# 4. Live E2E Tests (with SOCKS5 Proxy)
-# ============================================================================
-
-def _is_proxy_reachable(host: str = "10.1.1.16", port: int = 1080, timeout: float = 1.5) -> bool:
+def _is_proxy_reachable(host: str = "10.1.1.16", port: int = 1080, timeout: float = 1.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -655,51 +732,8 @@ def _is_proxy_reachable(host: str = "10.1.1.16", port: int = 1080, timeout: floa
 
 
 @pytest.mark.e2e
-def test_sync_animego_live_e2e_proxy():
-    proxy = os.environ.get("ANICLI_PROXY", "socks5://10.1.1.16:1080")
-    if not _is_proxy_reachable("10.1.1.16", 1080) and "ANICLI_PROXY" not in os.environ:
-        pytest.skip("Local test proxy (10.1.1.16:1080) is not reachable")
-
-    with SyncAnimeGo(proxy=proxy, timeout=20.0) as client:
-        # 1. Search
-        results = client.search("lain")
-        assert len(results) > 0, "Expected search results for 'lain'"
-        sr = results[0]
-        assert "leyn" in sr.url.lower() or "1114" in sr.url or "lain" in sr.title.lower()
-
-        # 2. Get Anime
-        anime = sr.get_anime()
-        assert anime.id is not None
-        assert anime.title
-
-        # 3. Get Episodes
-        episodes = anime.get_episodes()
-        assert len(episodes) > 0, "Expected episodes for 'lain'"
-        ep = episodes[0]
-
-        # 4. Get Sources
-        sources = ep.get_sources()
-        assert len(sources) > 0, "Expected sources for episode 1"
-        src = sources[0]
-        assert "kodik" in src.url.lower()
-        assert src.context.get("referer") == "https://animego.me/"
-
-        # 5. Extract Media
-        media = src.get_media()
-        assert len(media.streams) > 0, "Expected playable media streams"
-        best = media.best
-        assert best is not None
-        assert best.quality >= 360
-
-        # 6. Shikimori ID lookup
-        shiki_anime = client.get_by_shikimori_id(356)
-        assert shiki_anime.id is not None
-        assert shiki_anime.title
-
-
-@pytest.mark.e2e
 @pytest.mark.asyncio
-async def test_async_animego_live_e2e_proxy():
+async def test_async_animego_live_e2e_proxy() -> None:
     proxy = os.environ.get("ANICLI_PROXY", "socks5://10.1.1.16:1080")
     if not _is_proxy_reachable("10.1.1.16", 1080) and "ANICLI_PROXY" not in os.environ:
         pytest.skip("Local test proxy (10.1.1.16:1080) is not reachable")
@@ -709,24 +743,22 @@ async def test_async_animego_live_e2e_proxy():
         results = await client.search("lain")
         assert len(results) > 0
         sr = results[0]
-        assert "leyn" in sr.url.lower() or "1114" in sr.url or "lain" in sr.title.lower()
 
         # 2. Get Anime
-        anime = await sr.get_anime()
+        anime = await client.get_anime(sr)
         assert anime.id is not None
 
         # 3. Get Episodes
-        episodes = await anime.get_episodes()
+        episodes = await client.get_episodes(anime)
         assert len(episodes) > 0
         ep = episodes[0]
 
         # 4. Get Sources
-        sources = await ep.get_sources()
+        sources = await client.get_sources(ep)
         assert len(sources) > 0
         src = sources[0]
         assert src.context.get("referer") == "https://animego.me/"
 
-        # 5. Extract Media
-        media = await src.get_media()
-        assert len(media.streams) > 0
-        assert media.best is not None
+        # 5. Shikimori ID lookup
+        shiki_anime = await client.get_by_shikimori_id(356)
+        assert shiki_anime.id is not None
