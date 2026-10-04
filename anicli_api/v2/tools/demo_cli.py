@@ -6,8 +6,8 @@ import os
 import sys
 from typing import Optional, Sequence
 
-from anicli_api.v2.meta import get_source
-from anicli_api.v2.models import Media
+from anicli_api.v2.client import Client, SyncClient
+from anicli_api.v2.models import Videos
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,26 +47,37 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def format_media(media: Media, indent: str = "   ") -> str:
-    """Format resolved media and its stream collection into a readable text block."""
+def format_videos(videos: Videos, indent: str = "   ") -> str:
+    """Format extracted Videos collection into a readable text block."""
     lines = [
-        f"{indent}Player Headers: {media.headers}",
-        f"{indent}Streams ({len(media.streams)}):",
+        f"{indent}Player: {videos.player or 'default'}",
+        f"{indent}Headers: {videos.headers}",
+        f"{indent}Total Streams: {len(videos)}",
     ]
-    for idx, s in enumerate(media.streams, 1):
+    if videos.best:
+        lines.append(f"{indent}Best Stream: [{videos.best.quality}p] ({videos.best.format}) {videos.best.url}")
+    if videos.worst:
+        lines.append(f"{indent}Worst Stream: [{videos.worst.quality}p] ({videos.worst.format}) {videos.worst.url}")
+    lines.append(f"{indent}Streams:")
+    for idx, s in enumerate(videos, 1):
         lines.append(f"{indent}  {idx}. [{s.quality}p] [{s.format.upper()}] URL: {s.url}")
         if s.headers:
             lines.append(f"{indent}     Stream Headers: {s.headers}")
         if s.extra:
             lines.append(f"{indent}     Extra: {s.extra}")
-    if media.extra:
-        lines.append(f"{indent}Media Extra: {media.extra}")
+    if videos.extra:
+        lines.append(f"{indent}Videos Extra: {videos.extra}")
     return "\n".join(lines)
 
 
-def print_media(media: Media, indent: str = "   ") -> None:
-    """Print formatted media information to stdout."""
-    print(format_media(media, indent=indent))
+def print_videos(videos: Videos, indent: str = "   ") -> None:
+    """Print formatted videos information to stdout."""
+    print(format_videos(videos, indent=indent))
+
+
+# Backward compatibility aliases
+format_media = format_videos
+print_media = print_videos
 
 
 def run_animevost_sync(query: str, proxy: Optional[str] = None) -> None:
@@ -76,10 +87,10 @@ def run_animevost_sync(query: str, proxy: Optional[str] = None) -> None:
     if proxy:
         print(f"  Proxy: {proxy}")
     print("=" * 60)
-    cls = get_source("animevost", sync=True)
-    with cls(proxy=proxy) as client:
+    with SyncClient() as client:
+        provider = client.provider("animevost", proxy=proxy)
         print(f"1. Searching for: {query!r}")
-        results = client.search(query)
+        results = provider.search(query)
         print(f"   Found {len(results)} search result(s).")
         if not results:
             print("   [!] No search results found.")
@@ -89,14 +100,14 @@ def run_animevost_sync(query: str, proxy: Optional[str] = None) -> None:
         print(f"   First result: '{target.title}' (ID: {target.id})")
 
         print("2. Retrieving Anime details...")
-        anime = client.get_anime(target)
+        anime = provider.get_anime(target)
         print(f"   Title: {anime.title}")
         print(f"   URL: {anime.url}")
         if anime.genres:
             print(f"   Genres: {', '.join(anime.genres)}")
 
         print("3. Retrieving Episodes...")
-        episodes = client.get_episodes(anime)
+        episodes = provider.get_episodes(anime)
         print(f"   Found {len(episodes)} episode(s).")
         if not episodes:
             print("   [!] No episodes found.")
@@ -106,7 +117,7 @@ def run_animevost_sync(query: str, proxy: Optional[str] = None) -> None:
         print(f"   First episode: '{ep.title}' (ordinal: {ep.ordinal})")
 
         print("4. Retrieving Sources...")
-        sources = client.get_sources(ep)
+        sources = provider.get_sources(ep)
         print(f"   Found {len(sources)} source(s).")
         if not sources:
             print("   [!] No sources found.")
@@ -116,8 +127,8 @@ def run_animevost_sync(query: str, proxy: Optional[str] = None) -> None:
         print(f"   First source: '{src.title}' ({src.url})")
 
         print("5. Resolving Playable Media...")
-        media = client.get_media(src)
-        print_media(media)
+        videos = provider.extract_video(src)
+        print_videos(videos)
 
 
 async def run_animevost_async(query: str, proxy: Optional[str] = None) -> None:
@@ -127,10 +138,10 @@ async def run_animevost_async(query: str, proxy: Optional[str] = None) -> None:
     if proxy:
         print(f"  Proxy: {proxy}")
     print("=" * 60)
-    cls = get_source("animevost", sync=False)
-    async with cls(proxy=proxy) as client:
+    async with Client() as client:
+        provider = client.provider("animevost", proxy=proxy)
         print(f"1. Searching for: {query!r}")
-        results = await client.search(query)
+        results = await provider.search(query)
         print(f"   Found {len(results)} search result(s).")
         if not results:
             print("   [!] No search results found.")
@@ -140,14 +151,14 @@ async def run_animevost_async(query: str, proxy: Optional[str] = None) -> None:
         print(f"   First result: '{target.title}' (ID: {target.id})")
 
         print("2. Retrieving Anime details...")
-        anime = await client.get_anime(target)
+        anime = await provider.get_anime(target)
         print(f"   Title: {anime.title}")
         print(f"   URL: {anime.url}")
         if anime.genres:
             print(f"   Genres: {', '.join(anime.genres)}")
 
         print("3. Retrieving Episodes...")
-        episodes = await client.get_episodes(anime)
+        episodes = await provider.get_episodes(anime)
         print(f"   Found {len(episodes)} episode(s).")
         if not episodes:
             print("   [!] No episodes found.")
@@ -157,7 +168,7 @@ async def run_animevost_async(query: str, proxy: Optional[str] = None) -> None:
         print(f"   First episode: '{ep.title}' (ordinal: {ep.ordinal})")
 
         print("4. Retrieving Sources...")
-        sources = await client.get_sources(ep)
+        sources = await provider.get_sources(ep)
         print(f"   Found {len(sources)} source(s).")
         if not sources:
             print("   [!] No sources found.")
@@ -167,8 +178,8 @@ async def run_animevost_async(query: str, proxy: Optional[str] = None) -> None:
         print(f"   First source: '{src.title}' ({src.url})")
 
         print("5. Resolving Playable Media...")
-        media = await client.get_media(src)
-        print_media(media)
+        videos = await provider.extract_video(src)
+        print_videos(videos)
 
 
 def run_animego_sync(query: str, shikimori_id: int, proxy: Optional[str] = None) -> None:
@@ -178,10 +189,10 @@ def run_animego_sync(query: str, shikimori_id: int, proxy: Optional[str] = None)
     if proxy:
         print(f"  Proxy: {proxy}")
     print("=" * 60)
-    cls = get_source("animego", sync=True)
-    with cls(proxy=proxy) as client:
+    with SyncClient() as client:
+        provider = client.provider("animego", proxy=proxy)
         print(f"1. Searching for: {query!r}")
-        results = client.search(query)
+        results = provider.search(query)
         print(f"   Found {len(results)} search result(s).")
         if not results:
             print("   [!] No search results found.")
@@ -190,12 +201,12 @@ def run_animego_sync(query: str, shikimori_id: int, proxy: Optional[str] = None)
             print(f"   First result: '{target.title}' (ID: {target.id})")
 
             print("2. Retrieving Anime details...")
-            anime = client.get_anime(target)
+            anime = provider.get_anime(target)
             print(f"   Title: {anime.title}")
             print(f"   URL: {anime.url}")
 
             print("3. Retrieving Episodes...")
-            episodes = client.get_episodes(anime)
+            episodes = provider.get_episodes(anime)
             print(f"   Found {len(episodes)} episode(s).")
             if not episodes:
                 print("   [!] No episodes found.")
@@ -204,7 +215,7 @@ def run_animego_sync(query: str, shikimori_id: int, proxy: Optional[str] = None)
                 print(f"   First episode: '{ep.title}' (ordinal: {ep.ordinal})")
 
                 print("4. Retrieving Sources...")
-                sources = client.get_sources(ep)
+                sources = provider.get_sources(ep)
                 print(f"   Found {len(sources)} source(s).")
                 if not sources:
                     print("   [!] No sources found.")
@@ -213,13 +224,13 @@ def run_animego_sync(query: str, shikimori_id: int, proxy: Optional[str] = None)
                     print(f"   First source: '{src.title}' ({src.url})")
 
                     print("5. Resolving Playable Media...")
-                    media = client.get_media(src)
-                    print_media(media)
+                    videos = provider.extract_video(src)
+                    print_videos(videos)
 
         print("\n6. Resolving by Shikimori ID...")
         print(f"   Querying Shikimori ID: {shikimori_id}...")
         try:
-            shiki_anime = client.get_by_shikimori_id(shikimori_id)
+            shiki_anime = provider.get_by_shikimori_id(shikimori_id)
             print(f"   Resolved Anime: '{shiki_anime.title}'")
             print(f"   URL: {shiki_anime.url}")
             if "shikimori_id" in shiki_anime.extra:
@@ -235,10 +246,10 @@ async def run_animego_async(query: str, shikimori_id: int, proxy: Optional[str] 
     if proxy:
         print(f"  Proxy: {proxy}")
     print("=" * 60)
-    cls = get_source("animego", sync=False)
-    async with cls(proxy=proxy) as client:
+    async with Client() as client:
+        provider = client.provider("animego", proxy=proxy)
         print(f"1. Searching for: {query!r}")
-        results = await client.search(query)
+        results = await provider.search(query)
         print(f"   Found {len(results)} search result(s).")
         if not results:
             print("   [!] No search results found.")
@@ -247,12 +258,12 @@ async def run_animego_async(query: str, shikimori_id: int, proxy: Optional[str] 
             print(f"   First result: '{target.title}' (ID: {target.id})")
 
             print("2. Retrieving Anime details...")
-            anime = await client.get_anime(target)
+            anime = await provider.get_anime(target)
             print(f"   Title: {anime.title}")
             print(f"   URL: {anime.url}")
 
             print("3. Retrieving Episodes...")
-            episodes = await client.get_episodes(anime)
+            episodes = await provider.get_episodes(anime)
             print(f"   Found {len(episodes)} episode(s).")
             if not episodes:
                 print("   [!] No episodes found.")
@@ -261,7 +272,7 @@ async def run_animego_async(query: str, shikimori_id: int, proxy: Optional[str] 
                 print(f"   First episode: '{ep.title}' (ordinal: {ep.ordinal})")
 
                 print("4. Retrieving Sources...")
-                sources = await client.get_sources(ep)
+                sources = await provider.get_sources(ep)
                 print(f"   Found {len(sources)} source(s).")
                 if not sources:
                     print("   [!] No sources found.")
@@ -270,13 +281,13 @@ async def run_animego_async(query: str, shikimori_id: int, proxy: Optional[str] 
                     print(f"   First source: '{src.title}' ({src.url})")
 
                     print("5. Resolving Playable Media...")
-                    media = await client.get_media(src)
-                    print_media(media)
+                    videos = await provider.extract_video(src)
+                    print_videos(videos)
 
         print("\n6. Resolving by Shikimori ID...")
         print(f"   Querying Shikimori ID: {shikimori_id}...")
         try:
-            shiki_anime = await client.get_by_shikimori_id(shikimori_id)
+            shiki_anime = await provider.get_by_shikimori_id(shikimori_id)
             print(f"   Resolved Anime: '{shiki_anime.title}'")
             print(f"   URL: {shiki_anime.url}")
             if "shikimori_id" in shiki_anime.extra:
@@ -311,7 +322,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if "sync" in modes_to_run:
             for src_name in sources_to_run:
                 if src_name == "animevost":
-                    # AnimeVost uses direct connection by default; proxy only if specifically scoped
                     vost_proxy = args.proxy if args.source == "animevost" else None
                     run_animevost_sync(args.query, proxy=vost_proxy)
                 elif src_name == "animego":

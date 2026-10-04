@@ -1,3 +1,11 @@
+from anicli_api.v2.adapter import (
+    LegacyAdapter,
+    LegacyAnime,
+    LegacyEpisode,
+    LegacyOngoing,
+    LegacySearch,
+    LegacySource,
+)
 from anicli_api.v2.client import (
     AsyncClient,
     AsyncClientSession,
@@ -155,4 +163,11 @@ __all__ = [
     "get_source",
     "get_source_metadata",
     "list_sources",
+    # Legacy Adapter
+    "LegacyAdapter",
+    "LegacySearch",
+    "LegacyOngoing",
+    "LegacyAnime",
+    "LegacyEpisode",
+    "LegacySource",
 ]
