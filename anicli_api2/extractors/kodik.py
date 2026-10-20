@@ -43,7 +43,7 @@ class Kodik(VideoExtractor):
     )
 
     API_PATH: str = "/ftor"
-    """Текущий относительный путь к API-эндпоинту получения ссылок (обновляется из JS при смене)."""
+    """Дефолтный относительный путь к API-эндпоинту получения ссылок."""
 
     API_CONSTS_PAYLOAD: dict[str, Any] = {"bad_user": False, "info": {}, "cdn_is_working": True}
     """Статические поля, добавляемые к ``api_payload`` при ``POST`` запросе."""
@@ -60,6 +60,10 @@ class Kodik(VideoExtractor):
         ("720", 720),
         ("1080", 1080),
     )
+
+    def __init__(self, client: httpx2.AsyncClient) -> None:
+        super().__init__(client)
+        self._api_path: str = self.API_PATH
 
     async def extract(self, source: SourceTarget[Any]) -> list[Video[dict[str, Any]]]:
         """Извлекает список HLS-видеопотоков из ссылки или объекта :class:`~anicli_api2.models.Source` Kodik.
@@ -106,7 +110,7 @@ class Kodik(VideoExtractor):
             raise APIExtractorError(f"[kodik] Failed to parse player page {source_url}: {exc}") from exc
 
         netloc = urlsplit(source_url).netloc
-        url_api = f"https://{netloc}{self.API_PATH}"
+        url_api = f"https://{netloc}{self._api_path}"
 
         payload: dict[str, Any] = dict(page["api_payload"])
         payload.update(self.API_CONSTS_PAYLOAD)
@@ -144,8 +148,8 @@ class Kodik(VideoExtractor):
                 raise APIExtractorError("[kodik] failed to extract API path from player script.")
 
             path = b64decode(match[1]).decode()
-            Kodik.API_PATH = path
-            url_api = f"https://{netloc}{self.API_PATH}"
+            self._api_path = path
+            url_api = f"https://{netloc}{self._api_path}"
 
             try:
                 resp2 = await self.client.post(

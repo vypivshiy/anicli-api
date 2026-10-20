@@ -115,6 +115,7 @@ struct PageAniboom {
             "&quot;" "\""
         }
         re #""hls":"{"src":"(https?.*?\.m3u8)""#
+        fallback ""
     }
     dash {
         @expr-data
@@ -124,5 +125,6 @@ struct PageAniboom {
         }
         // aniboom player bug: this field maybe returns hls url. 
         re #""dash":"{"src":"(https?.*?\.(?:mpd|m3u8))""#
+        fallback ""
     }
 }

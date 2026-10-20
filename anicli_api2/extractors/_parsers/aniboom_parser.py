@@ -91,15 +91,21 @@ class PageAniboom:
         v3 = ssc_json_project(json.loads(v2), JSON_DESCRIPTOR_DATA_PARAMETERS)
         return v3
     def _parse_hls(self, v: HtmlElement) -> str:
-        v1 = self._expr_data
-        v2 = std_repl_map(v1, {'\\': '', '&quot;': '"'})
-        v3 = std_re_search('"hls":"{"src":"(https?.*?\\.m3u8)"', v2, 'aniboom_parser.kdl:117:9 re-match failed at PageAniboom.hls pattern="hls":"{"src":"(https?.*?\\.m3u8)"')
-        return v3
+        try:
+            v1 = self._expr_data
+            v2 = std_repl_map(v1, {'\\': '', '&quot;': '"'})
+            v3 = std_re_search('"hls":"{"src":"(https?.*?\\.m3u8)"', v2, 'aniboom_parser.kdl:117:9 re-match failed at PageAniboom.hls pattern="hls":"{"src":"(https?.*?\\.m3u8)"')
+            return v3
+        except Exception:
+            return ''
     def _parse_dash(self, v: HtmlElement) -> str:
-        v1 = self._expr_data
-        v2 = std_repl_map(v1, {'\\': '', '&quot;': '"'})
-        v3 = std_re_search('"dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"', v2, 'aniboom_parser.kdl:126:9 re-match failed at PageAniboom.dash pattern="dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"')
-        return v3
+        try:
+            v1 = self._expr_data
+            v2 = std_repl_map(v1, {'\\': '', '&quot;': '"'})
+            v3 = std_re_search('"dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"', v2, 'aniboom_parser.kdl:127:9 re-match failed at PageAniboom.dash pattern="dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"')
+            return v3
+        except Exception:
+            return ''
     def parse(self) -> PageAniboomType:
         return {
             'data_parameters': self._parse_data_parameters(self._doc),

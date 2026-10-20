@@ -39,10 +39,6 @@ __all__ = (
 )
 
 
-class _HdRezkaStreamError(APIProviderError, APIExtractorError):
-    """Ошибка получения или парсинга видеопотоков CDN HdRezka."""
-
-
 class HdrezkaApiPayloadSeries(TypedDict):
     """Параметры POST-запроса ``get_stream`` к ``/ajax/get_cdn_series/`` для серии сериала."""
 
@@ -355,14 +351,13 @@ class HdRezka(BaseProvider):
         Raises:
             APIExtractorError: Если передан не объект :class:`Source`, запрос к CDN
                 завершился ошибкой или не удалось распарсить ни одного видеопотока.
-            APIProviderError: При ошибке запроса к API CDN (через :meth:`_unwrap`).
         """
         if not isinstance(source, Source):
-            raise _HdRezkaStreamError("[HdRezka] get_videos() requires a Source object")
+            raise APIExtractorError("[HdRezka] get_videos() requires a Source object")
         is_movie = source.extra.get("is_movie", False)
         payload = source.extra.get("payload")
         if not payload:
-            raise _HdRezkaStreamError("[HdRezka] Source is missing CDN payload in extra")
+            raise APIExtractorError("[HdRezka] Source is missing CDN payload in extra")
 
         ts = int(time() - 40)
         req_headers = self._req_headers(source.headers)
@@ -395,9 +390,9 @@ class HdRezka(BaseProvider):
                 )
             value = self._unwrap(res)
         except APIProviderError as exc:
-            raise _HdRezkaStreamError(str(exc)) from exc
+            raise APIExtractorError(str(exc)) from exc
 
         videos = self._parse_videos(value["url"])
         if not videos:
-            raise _HdRezkaStreamError("[HdRezka] No video streams found in CDN response")
+            raise APIExtractorError("[HdRezka] No video streams found in CDN response")
         return videos

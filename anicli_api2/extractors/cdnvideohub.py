@@ -274,7 +274,7 @@ class CdnVideoHub(VideoExtractor):
         req_headers = dict(item.headers) if item.headers else None
         req_cookies = dict(item.cookies) if item.cookies else None
 
-        if "//animego" in source_url and "/cdn-iframe/" in source_url:
+        if "animego." in source_url and "/cdn-iframe/" in source_url:
             match = (
                 self._RE_ANIMEGO_QUERY.search(source_url)
                 if "?dubbing=" in source_url
