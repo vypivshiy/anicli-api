@@ -1,10 +1,14 @@
 # KDL Operations — Quick Reference
 
-> Scoped to the **sscgen-dsl** skill (HTML scraping). Operations banned by
+> Scoped to the **sscgen-dsl** skill (HTML scraping + raw text). Operations banned by
 > skill constraints (`transform`, `css-remove`, `xpath`, `xpath-all`,
 > `xpath-remove`) are intentionally omitted. For critical inline rules
 > (regex capture-group requirement, predicate context matrix, `index` bug,
 > CSS4 opt-in rule) → see `../SKILL.md`.
+
+> **Pipeline start type:** HTML structs start with `DOCUMENT` (DOM element).
+> `(raw)struct` starts with `STRING` — the document is already a string, so
+> any STRING op (`re`, `split`, `fmt`, etc.) can be the first operation.
 
 ## Type System
 
@@ -59,8 +63,11 @@ Pattern-match rules:
 |-----------|--------|--------|-------|
 | `text` | DOCUMENT | STRING | Direct text content |
 | `text` | LIST_DOCUMENT | LIST_STRING | Map over list |
-| `raw` | DOCUMENT | STRING | Unescaped HTML (innerHTML) |
-| `raw` | LIST_DOCUMENT | LIST_STRING | Map over list |
+| `raw` | DOCUMENT | STRING | Outer HTML — element tag included (default) |
+| `raw outer` | DOCUMENT | STRING | Explicit outer HTML, same as bare `raw` |
+| `raw inner` | DOCUMENT | STRING | Inner HTML — children only, own tag excluded |
+| `raw` | LIST_DOCUMENT | LIST_STRING | Map over list (mode applies per element) |
+| `raw inner` | LIST_DOCUMENT | LIST_STRING | Map over list |
 | `attr "name"` | DOCUMENT | STRING | Single attribute; multi-value attrs like `class` joined with space |
 | `attr "name"` | LIST_DOCUMENT | LIST_STRING | Map over list |
 | `attr "n1" "n2" ...` | DOCUMENT | LIST_STRING | Multi-key: returns list, missing attrs skipped |
@@ -141,13 +148,14 @@ Prefer `css "selector:nth-of-type(N)"`. Full note → `../SKILL.md` Constraints.
 | Operation | Accept | Return | Notes |
 |-----------|--------|--------|-------|
 | `nested StructName` | DOCUMENT | NESTED | Recurse into another struct; terminal |
-| `jsonify SchemaName [path="..."]` | STRING | JSON | Deserialize JSON into typed schema; terminal |
+| `jsonify SchemaName [path="..."]` | STRING | JSON | Deserialize JSON into typed schema (`json`, `(array)json`, or `(dict)json`); terminal |
 
 `jsonify` `path` accepts dotted navigation:
 - `""` — apply schema to whole value
 - `"0"` — array index
 - `"field"` — object key
 - `"0.author.slug"` — combined
+(If schema has `path="..."`, it is used by default when `jsonify` omits `path`).
 
 ### Control
 

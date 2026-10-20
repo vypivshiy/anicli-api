@@ -1,40 +1,44 @@
 ---
 name: sscgen-dsl
-version: "2.2"
+version: "2.5"
 dsl_version: "2.0"
 description: >
-  Generate KDL Schema DSL (v2.0) scraper configs for **HTML scraping** from HTML
-  pages and skill instructions. Covers struct types (item) / (list) / (table) /
-  (dict), css selectors, extract / string / regex / array / cast pipelines,
-  inline constants, transforms, jsonify, and the iterative linter loop.
+  Generate KDL Schema DSL (v2.0) scraper configs for **HTML scraping** and
+  **plain-text parsing** from HTML pages, JS files, URLs, and skill
+  instructions. Covers struct types (item) / (list) / (table) / (dict) /
+  (raw), css selectors, extract / string / regex / array / cast pipelines,
+  inline constants, jsonify, and the iterative linter loop.
   Use this skill whenever the user wants to: generate a .kdl schema file for HTML
-  scraping, write KDL DSL for data extraction from HTML, work with css/css-all/
-  text/attr/raw pipelines, fix linter errors in an HTML-scraping .kdl, or iterate
+  scraping, write KDL DSL for data extraction from HTML or plain text, work
+  with css/css-all/text/attr/raw pipelines, parse JS files / URLs / playlists /
+  text data via (raw)struct, fix linter errors in an HTML-scraping .kdl, or iterate
   on a KDL schema based on linter feedback.
   Trigger on mentions of "kdl", "KDL schema", "scraper schema", "DSL для скрапинга",
-  "распарсить страницу", "вытащить из HTML", or whenever the user provides an HTML
-  page + extraction task.
+  "распарсить страницу", "вытащить из HTML", "распарсить JS", "вытащить из текста",
+  "URL параметры", "плейлист", or whenever the user provides an HTML page or text
+  data + extraction task.
   **Do NOT use this skill for REST/JSON HTTP API clients (`(rest)struct`,
   `@request`, `@error`, typed placeholders for HTTP) — use the sibling skill
-  `sscgen-rest` instead.** The two skills share the same DSL surface but solve
-  different problems and should not be mixed.
+  `sscgen-rest` instead.**
 ---
 
-# sscgen-dsl — Skill (HTML scraping)
+# sscgen-dsl — Skill (HTML scraping + plain-text parsing)
 
 > `version` above is this skill file's own version. `dsl_version` is the KDL
 > Schema DSL syntax version this skill targets. Bump them independently —
 > editing skill instructions does not imply a DSL syntax change, and vice versa.
 
-Generate valid **KDL Schema DSL v2.0** configs for HTML scraping from:
+Generate valid **KDL Schema DSL v2.0** configs for data extraction from:
+- **HTML pages** — CSS-selector pipelines (`(item)/(list)/(table)/(dict)struct`)
+- **Plain text** — JS files, URL strings, playlists, CSV (`(raw)struct`)
 - A **skill instruction** (what to extract and how)
-- An **HTML page** (structure to inspect)
 - Optionally: **linter output** (text or JSON) to fix errors
 
-> **Scope: HTML only.** This skill covers `(item)struct / (list)struct / (table)struct / (dict)struct`
-> with CSS-selector pipelines. For REST/JSON HTTP APIs (`(rest)struct`,
+> **Scope: HTML + raw text.** This skill covers `(item)struct / (list)struct /
+> (table)struct / (dict)struct` with CSS-selector pipelines, and `(raw)struct`
+> for plain-text parsing. For REST/JSON HTTP APIs (`(rest)struct`,
 > `@request`/`@error`, typed `{{id:int}}` placeholders) → use the **`sscgen-rest`**
-> skill, not this one. Don't mix REST endpoints into HTML schemas.
+> skill, not this one.
 
 > ⚠️ **SKILL ACTIVATION CONTRACT — read before any tool call**
 >
@@ -47,24 +51,25 @@ Generate valid **KDL Schema DSL v2.0** configs for HTML scraping from:
 > Scout is the only sanctioned HTML inspection tool — see Step 1 for usage
 > and rationale.
 
-## Constraints (always apply)
+## DSL/CLI constraints (always apply)
 
 - **`ssc-gen scout` only for HTML exploration — never `Read` raw `.html`.** See the activation contract above; this constraint has no exceptions.
-- **CSS selectors only** — never use `xpath`, `xpath-all`, `xpath-remove`
-- **No removal operations** — never use `css-remove`, `xpath-remove`. Also `css-remove`/`xpath-remove` do not support the block pattern-match form
-- **No advanced operations** — never use `transform`, `json`/`jsonify` unless the user explicitly requests them
-- **Single-file, self-contained schemas only** — never use `import`. Each site = one complete standalone `.kdl` file
-- **Output filename = domain name.** `example.com` → `example.kdl`. If the domain starts with a digit (`[0-9]`), prefix with `n__`: `123movies.com` → `n__123movies.kdl`
-- **No `define`** — inline all values directly into ops: `fmt "https://site/{{}}"`, `re #"pat"#`, `repl { One "1"; ... }`, `@request """..."""`
 - **No `(rest)struct`**, no `@error` — if the response is JSON, switch to `sscgen-rest` (see **Scope boundary** below for detection signals)
 - **`css-all "..." ; index N` is unreliable for N > 0** — the `index` operator has a known ssc-gen bug where values beyond index 0 may silently fall back to the first element. Use `css "selector:nth-of-type(N)"` instead (see Array ops section)
 - **CSS3 selectors by default** — attribute selectors, structural pseudo-classes (`:nth-child`, `:first-child`, `:nth-of-type`, combinators). **CSS4 pseudo-selectors (`:not()`, `:is()`, `:where()`, `:has()`) ONLY when the user's prompt explicitly says "CSS4 allowed"** — backend support varies (bs4/lxml OK, JS DOMParser/slax partial). Prefer a smarter `[attr^=...]` filter or pipeline `filter {}` over CSS4 when in doubt.
 - Prefer simple, readable pipelines
 - If extraction can be done with a smarter CSS selector, do that instead of adding ops to the pipeline
 
+## Generation policy
+
+- Recommend CSS before XPath, but use supported XPath when user explicitly needs it.
+- Recommend self-contained files and inline values for small schemas; imports and defines remain available when reuse matters.
+- Recommend `ssc-gen scout --discover -f json` for an accessible URL or HTML file. Scout is not required for `ssc-gen check`.
+- See `references/model-friendly.md` for Safe syntax and Repair mode.
+
 ---
 
-## Scope boundary: HTML vs JSON endpoint
+## Scope boundary: HTML vs RAW text vs JSON endpoint
 
 **Stay in `sscgen-dsl`** (this skill) when ANY is true:
 - Response body is HTML (root is `<!DOCTYPE>`, `<html>`, `<body>`, etc.)
@@ -73,6 +78,10 @@ Generate valid **KDL Schema DSL v2.0** configs for HTML scraping from:
 - JSON appears **embedded** inside HTML: `<script type="application/ld+json">`,
   `<script type="application/json">`, `data-json="..."` attributes →
   use `jsonify` to deserialize after `css` + `raw`/`attr`
+- **Source is plain text** (not HTML): JS files, URL strings, m3u8 playlists,
+  CSV, custom text formats → use **`(raw)struct`** (see section below)
+- Target data lives inside inline `<script>` JS code, URL query parameters,
+  or text-based data formats
 
 **Switch to `sscgen-rest` skill** when ANY is true:
 - Response `Content-Type` is `application/json` (or body root is `{`/`[`, not `<!DOCTYPE`)
@@ -96,6 +105,193 @@ Typical ambiguous cases:
   if the JSON is the real data source, `sscgen-dsl` + `jsonify` if scraping SEO metadata
 - Site exposes both HTML and JSON for the same resource → prefer `sscgen-rest`
   (cleaner, typed, less brittle) but confirm with the user first
+
+---
+
+## (raw)struct — Plain-text parsing
+
+`(raw)struct` parses documents that are **NOT HTML**: JS files, URL strings,
+playlists, CSV, custom text formats. No HTML parser backend — the document is
+a plain `str` and fields accept `STRING` directly.
+
+### When to use (raw)struct vs regular struct
+
+| Input | Struct type | First op |
+|---|---|---|
+| HTML page | `struct` / `(list)struct` | `css` / `css-all` / `text` / `attr` |
+| Inline `<script>` JS code | `(raw)struct` | `re` / `split` / `fmt` |
+| URL string (query params) | `(raw)struct` | `split` / `re` / `filter` |
+| m3u8 / CSV / playlist text | `(raw)struct` | `split` / `re` / `re-all` |
+| Any non-HTML text data | `(raw)struct` | any STRING op |
+
+### Syntax
+
+```kdl
+(raw)struct Name {
+    field_name {
+        re #"pattern(capture)"#
+    }
+}
+```
+
+### Key rules
+
+1. **HTML operations are FORBIDDEN** — `css`, `css-all`, `css-remove`, `xpath`,
+   `xpath-all`, `xpath-remove`, `text`, `attr`, `raw`. The linter rejects them
+   with E001.
+
+2. **Pipeline starts with STRING** — the document is already a string. First
+   operation can be any STRING op: `re`, `re-all`, `split`, `fmt`, `trim`,
+   `upper`, `lower`, `repl`, `filter`, etc.
+
+3. **ITEM / LIST auto-detected** from `@split-doc` presence:
+   - No `@split-doc` → **ITEM** (single `dict` result)
+   - `@split-doc` present → **LIST** (`list[dict]` result)
+   - No explicit `type=list` needed.
+
+4. **`@split-doc` accepts STRING** — in RAW structs, `@split-doc` body starts
+   with STRING (not DOCUMENT). Use `split`, `re-all`, or other STRING→LIST ops.
+
+5. **Supported directives**: `@doc`, `@init`, `@pre-validate`, `@check`,
+   `@split-doc`, `@request`.
+
+6. **`@request` / `fetch()`** — response body is used as raw text (no HTML
+   parse step). Works for fetching JS files, text endpoints, etc.
+
+### Pattern: regex extraction from JS
+
+```kdl
+(raw)struct PlayerScript {
+    playlist_url {
+        re #"Playerjs\([^)]*file:\s*[\"']([^\"']+)[\"']"#
+    }
+}
+```
+
+### Pattern: URL query params via composed ops
+
+```kdl
+(raw)struct AnimeParams {
+    dubbing_code {
+        split "?"
+        index 1
+        split "&"
+        filter { starts "dubbing_code=" }
+        index 0
+        rm-prefix "dubbing_code="
+    }
+}
+```
+
+### Pattern: text split into lines (auto-LIST)
+
+```kdl
+(raw)struct M3u8Playlist {
+    @split-doc { split "\n" }
+
+    quality { re #"\[(\d+p)\]"# }
+    url { re #"\](.+)"# }
+}
+```
+
+### Pattern: fetch remote text file
+
+```kdl
+(raw)struct RemoteScript {
+    @request """
+    curl {{script_url}}
+    """
+
+    file_path {
+        re #"file:\s*[\"']([^\"']+)[\"']"#
+    }
+}
+```
+
+### Pattern: @init caching for repeated sub-parsing
+
+```kdl
+(raw)struct CsvLine {
+    @split-doc { split "\n" }
+
+    @init {
+        parts { split "," }
+    }
+
+    col_0 { @parts; index 0 }
+    col_1 { @parts; index 1 }
+}
+```
+
+### RAW + HTML in one file
+
+RAW structs can coexist with HTML structs in the same `.kdl`. Typical flow:
+HTML struct scrapes a page → extracts a `<script>` URL → RAW struct fetches
+and parses the JS file.
+
+```kdl
+// HTML struct: extract player URL from page
+(list)struct AnimePage {
+    @split-doc { css-all ".episode" }
+    player_url { css ".player"; attr "data-src" }
+}
+
+// RAW struct: parse JS file at player_url
+(raw)struct PlayerScript {
+    @request """
+    curl {{player_url}}
+    """
+    stream_url { re #"file:\s*[\"']([^\"']+)[\"']"#
+}
+```
+
+### Linting RAW structs
+
+Common lint errors:
+
+| Error | Cause | Fix |
+|---|---|---|
+| `HTML operation 'CssSelect' is forbidden in (raw)struct` | Used `css` in RAW field | Switch to `re`/`split`/`fmt` |
+| `'re' requires a preceding operation` | Used STRING op as first node in non-RAW struct | Add `text` or `attr` first (HTML structs only) |
+| `re pattern must have exactly one capture group` | Regex without `(...)` | Add capture group: `re #"prefix(.+)"#` |
+
+---
+
+## fn / (raw)fn — Module-level single-value extraction
+
+`fn` generates a **standalone function** instead of a class. Use when you need
+a single value, not a full struct with multiple fields.
+
+```kdl
+// HTML → extract page title
+fn page_title {
+    @doc "Extract <h1> text"
+    css "h1"
+    text
+}
+
+// Raw text → extract version
+(raw)fn version {
+    re #"version=([0-9.]+)"#
+}
+```
+
+### When to use fn vs struct
+
+| Scenario | Use | Why |
+|---|---|---|
+| Single value (title, price, token) | `fn` | No wrapper class needed |
+| Multiple fields from one page | `struct` | Struct collects into dict |
+
+### Rules
+
+- Body is a **pipeline** (same ops as a struct field).
+- `@doc` supported — generates docstring/comment.
+- Struct-level directives (`@init`, `@check`, `@pre-validate`, `@split-doc`, `@request`, `@error`) are **forbidden** — use `struct`.
+- `(raw)fn` — plain string input, HTML ops forbidden (like `(raw)struct`).
+- Return type **inferred from pipeline**.
+- **Unlimited** fns per module.
+- Name convention: Python `snake_case`, JS `camelCase`, Go `PascalCase`.
 
 ---
 
@@ -241,10 +437,10 @@ failed to parse or was a scalar/array-of-scalars.
 
 | `subtype` | Meaning | Extraction pattern |
 |-----------|---------|--------------------|
-| `json-ld` | `<script type="application/ld+json">` — schema.org / SEO data | `css "script[type='application/ld+json']"; raw; jsonify SchemaName` |
-| `json-mime` | `<script type="application/json">` — Next.js `#__NEXT_DATA__`, Nuxt dehydration | if `script_id` present: `css "script#<id>"; raw; jsonify SchemaName` else use `selector` directly |
+| `json-ld` | `<script type="application/ld+json">` — schema.org / SEO data | `css "script[type='application/ld+json']"; raw inner; jsonify SchemaName` |
+| `json-mime` | `<script type="application/json">` — Next.js `#__NEXT_DATA__`, Nuxt dehydration | if `script_id` present: `css "script#<id>"; raw inner; jsonify SchemaName` else use `selector` directly |
 | `js-var` | `var/let/const X = ...` or `window/globalThis/self.X = ...` — SPA hydration (quotes.toscrape.com pattern) | multiline verbose regex extracting `<var_name>` body, then `jsonify`. See `references/examples/quotesToScrape.kdl` |
-| `bare-json` | untyped `<script>` whose body starts with `{` or `[` | `css "script:nth-of-type(N)"; raw; jsonify SchemaName` (use `--css "script" --fields path` probe to disambiguate N) |
+| `bare-json` | untyped `<script>` whose body starts with `{` or `[` | `css "script:nth-of-type(N)"; raw inner; jsonify SchemaName` (use `--css "script" --fields path` probe to disambiguate N) |
 | `attr-json` | attribute value on an element starts with `{` or `[` (e.g. `data-config`, `data-props`) | `css "<selector>"; attr "<attr>"; jsonify SchemaName` |
 
 **Prefer JSON sources over CSS pipelines when available** — typed JSON is
@@ -345,7 +541,7 @@ selector -> extract -> [string ops] -> [regex] -> [type conv] -> [fallback]
 
 #### Field pipeline rules
 1. **Start with a selector**: `css "..."` or `css-all "..."`
-2. **Then extract**: `text`, `attr "name"`, or `raw`
+2. **Then extract**: `text`, `attr "name"`, or `raw` (`raw` = outer HTML incl. element tag; `raw inner` = children only)
 3. **String ops** (optional, in order): `trim`, `lower`, `upper`, `normalize-space`, `rm-prefix`, `rm-suffix`, `rm-prefix-suffix`, `fmt`, `re-sub`, `repl`, `unescape`
 4. **Type conversion** (optional): `to-int`, `to-float`, `to-bool`
 5. **URL normalization** (if path may be relative): `fmt "https://site.com/{{}}"` — inline template, always convert relative paths to absolute URLs
@@ -551,7 +747,7 @@ reference now live in `references/ops-quick-ref.md` — load it when you need
 exact signatures. Summary of what's available:
 
 - **Selectors**: `css`, `css-all`, `css { }` / `css-all { }` (pattern-match, try in order)
-- **Extract**: `text`, `attr "name"`, `attr "n1" "n2" ...`, `raw`
+- **Extract**: `text`, `attr "name"`, `attr "n1" "n2" ...`, `raw` (= outer HTML), `raw inner` (= children only)
 - **String ops** (map over STRING/LIST_STRING): `trim` `ltrim` `rtrim` `normalize-space` `lower` `upper` `rm-prefix` `rm-suffix` `rm-prefix-suffix` `fmt` `re-sub` `repl` `split` `join` `unescape`
 - **Type conversions**: `to-int`, `to-float`, `to-bool`
 - **Array ops**: `first` `last` `index N` (⚠️ see Constraints — prefer `:nth-of-type(N)`) `slice N M` `len` `unique`
@@ -791,7 +987,6 @@ If fixing linter errors: emit the **full corrected file**, not just changed line
 ## See also
 
 - **`sscgen-rest`** — for REST/JSON HTTP API clients (`(rest)struct`, `@request`, `@error`, typed placeholders). Share the same DSL surface but a different problem domain.
-- **`sscgen-openapi`** — for converting OpenAPI/Swagger specs to `.kdl` REST clients deterministically.
 
 ---
 
@@ -814,3 +1009,4 @@ For full KDL examples:
 - `imdbcom.kdl` — search results page, `nested` struct composition, `css-all` field for genres
 - `quotesToScrape.kdl` — `json` schema + `jsonify`, inline multiline regex with `(?xs)` flags, `path="0"` accessor
 - `regexFallback.kdl` — `re` no-match + `fallback` recovery, `re-all` single-group extraction, `@pre-validate`
+- `rawParser.kdl` — `(raw)struct` plain-text parsing: JS regex extraction, URL query params, m3u8 playlist split, CSV with `@init`, fetch remote text

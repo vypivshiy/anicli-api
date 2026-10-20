@@ -295,7 +295,7 @@ json ApiError { message str }
         name=get-release doc="Get full release detail with episodes, members, genres." \
         response=ReleaseDetail \
         """
-        GET /api/v1/anime/releases/{{id:int}} HTTP/1.1
+        GET /api/v1/anime/releases/{{id:str}} HTTP/1.1
         Host: aniliberty.top
         Accept: application/json
         """
@@ -305,7 +305,7 @@ json ApiError { message str }
         doc="Get episodes for a release (sparse fieldset)." \
         response=ReleaseEpisodes \ 
         """
-        GET /api/v1/anime/releases/{{id:int}}?include=id,episodes HTTP/1.1
+        GET /api/v1/anime/releases/{{id:str}}?include=id,episodes HTTP/1.1
         Host: aniliberty.top
         Accept: application/json
         """

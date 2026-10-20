@@ -11,7 +11,7 @@ from typing_extensions import TypeVar
 from httpx2 import AsyncClient
 
 from ..exceptions import APIExtractorError
-from ..models import MaybeUrl, SourceTarget, Video
+from ..models import MaybeUrl, Source, SourceTarget, TExtra, Video
 from ._parsers.sscgen_runtime import Err, Ok, TransportErr
 
 _T = TypeVar("_T")
@@ -90,6 +90,58 @@ class VideoExtractor:
         raise APIExtractorError(
             f"[{self.__class__.__name__}] Extractor API error (HTTP {result.status}): {result.value!r}"
         )
+
+    def _normalize_source(
+        self,
+        source: SourceTarget[TExtra],
+        *,
+        require_url: bool = True,
+    ) -> Source[TExtra]:
+        """Приводит входной ``source`` к валидированному объекту :class:`~anicli_api2.models.Source`.
+
+        Избавляет реализации :meth:`extract` от написания однотипных веток
+        ``isinstance(source, Source)``:
+        - если передана строка :data:`~anicli_api2.models.HttpUrl`, проверяет её через
+          :meth:`suitable` и оборачивает в :class:`~anicli_api2.models.Source` с
+          ``title=self.__class__.__name__`` и ``url=source``;
+        - если передан объект :class:`~anicli_api2.models.Source`, проверяет наличие ``url``
+          (когда ``require_url=True``) и, если ``source.url`` присутствует, валидирует его
+          через :meth:`suitable`.
+
+        Args:
+            source: Объект :class:`~anicli_api2.models.Source` или прямая HTTP/HTTPS
+                ссылка на страницу видеоплеера (:data:`~anicli_api2.models.HttpUrl`).
+            require_url: Требовать ли непустое поле ``source.url`` при передаче объекта
+                :class:`~anicli_api2.models.Source`. Может быть установлено в ``False``
+                для экстракторов, извлекающих потоки напрямую из ``source.extra``
+                (например, по ``vk_id`` в CdnVideoHub).
+
+        Returns:
+            Проверенный объект :class:`~anicli_api2.models.Source`, у которого
+            гарантированно доступны поля ``url``, ``headers``, ``cookies``, ``extra``.
+
+        Raises:
+            APIExtractorError: Если URL не проходит проверку :meth:`suitable`, если
+                ``require_url=True`` и у переданного ``Source`` отсутствует ``url``,
+                либо если передан объект неподдерживаемого типа.
+        """
+        if isinstance(source, str):
+            if not self.suitable(source):
+                raise APIExtractorError(
+                    f"URL {source!r} is not supported by extractor {self.__class__.__name__}"
+                )
+            return Source(title=self.__class__.__name__, url=source)
+        if isinstance(source, Source):
+            if require_url and not source.url:
+                raise APIExtractorError(
+                    f"[{self.__class__.__name__}] Source {source!r} does not contain a player URL"
+                )
+            if source.url and not self.suitable(source.url):
+                raise APIExtractorError(
+                    f"URL {source.url!r} is not supported by extractor {self.__class__.__name__}"
+                )
+            return source
+        raise APIExtractorError(f"Unsupported source type: {type(source)!r}")
 
     @abstractmethod
     async def extract(self, source: SourceTarget[Any]) -> list[Video[Any]]:
