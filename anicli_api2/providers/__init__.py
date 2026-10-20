@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from .animego import AnimeGo
     from .animevost import AnimeVost
     from .base import BaseProvider
+    from .dreamerscast import DreamersCast
     from .sameband import SameBand
 
 __all__ = (
@@ -17,6 +18,7 @@ __all__ = (
     "AnimeGo",
     "AnimeVost",
     "BaseProvider",
+    "DreamersCast",
     "SameBand",
 )
 
@@ -25,6 +27,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "AnimeGo": (".animego", "AnimeGo"),
     "AnimeVost": (".animevost", "AnimeVost"),
     "BaseProvider": (".base", "BaseProvider"),
+    "DreamersCast": (".dreamerscast", "DreamersCast"),
     "SameBand": (".sameband", "SameBand"),
 }
 
