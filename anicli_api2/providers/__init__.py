@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .dreamerscast import DreamersCast
     from .hdrezka import HdRezka
     from .sameband import SameBand
+    from .yummy_anime import YummyAnime
 
 __all__ = (
     "Aniliberty",
@@ -24,6 +25,7 @@ __all__ = (
     "DreamersCast",
     "HdRezka",
     "SameBand",
+    "YummyAnime",
 )
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
@@ -35,6 +37,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "DreamersCast": (".dreamerscast", "DreamersCast"),
     "HdRezka": (".hdrezka", "HdRezka"),
     "SameBand": (".sameband", "SameBand"),
+    "YummyAnime": (".yummy_anime", "YummyAnime"),
 }
 
 
