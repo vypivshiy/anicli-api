@@ -2,163 +2,107 @@
 from lxml import html
 from lxml.html import HtmlElement
 import sys
-from typing import Any, Dict, TypedDict, Union
+from typing import Any, Dict, List, Optional, TypedDict, Union
+import re
 import json
 import httpx2
-
 if sys.version_info >= (3, 11):
     from typing import NotRequired
 else:
     from typing_extensions import NotRequired
-from .sscgen_runtime import (
-    FALLBACK_HTML_STR,
-    ssc_json_project,
-)
+from .sscgen_runtime import SscAssertionError, SscRegexError, UNMATCHED_TABLE_ROW, UnmatchedTableRow, FALLBACK_HTML_STR, SscJsonError, SscJsonPathError, SscJsonFieldMissingError, SscJsonSchemaError, ssc_resolve_dotpath, ssc_json_project, ssc_remap_json_keys
 
 
-from .sscgen_runtime import std_unescape_text, std_repl_map, std_re_search
+from .sscgen_runtime import ssc_json_project, std_unescape_text, std_repl_map, std_re_search
 
-DashJson = TypedDict(
-    "DashJson",
-    {
-        "src": str,
-        "type": str,
-    },
-)
-JSON_DESCRIPTOR_DASH = {"src": ("src", False, False, None), "type": ("type", False, False, None)}
+DashJson = TypedDict("DashJson", {
+'src': str,
+'type': str,
+})
+JSON_DESCRIPTOR_DASH = {'src': ('src', False, False, None), 'type': ('type', False, False, None)}
 
-HlsJson = TypedDict(
-    "HlsJson",
-    {
-        "src": str,
-        "type": str,
-    },
-)
-JSON_DESCRIPTOR_HLS = {"src": ("src", False, False, None), "type": ("type", False, False, None)}
+HlsJson = TypedDict("HlsJson", {
+'src': str,
+'type': str,
+})
+JSON_DESCRIPTOR_HLS = {'src': ('src', False, False, None), 'type': ('type', False, False, None)}
 
-DataParametersJson = TypedDict(
-    "DataParametersJson",
-    {
-        "id": str,
-        "error": str,
-        "domain": str,
-        "cdn": str,
-        "counter": NotRequired[str],
-        "duration": str,
-        "poster": str,
-        "thumbnails": str,
-        "dash": NotRequired[DashJson],
-        "hls": HlsJson,
-        "quality": bool,
-        "qualityVideo": int,
-        "vast": bool,
-        "country": str,
-        "city": str,
-        "platform": str,
-        "rating": str,
-        "nshowbl": bool,
-        "limitRate": bool,
-        "aBlocklimitRate": bool,
-    },
-)
-JSON_DESCRIPTOR_DATA_PARAMETERS = {
-    "id": ("id", False, False, None),
-    "error": ("error", False, False, None),
-    "domain": ("domain", False, False, None),
-    "cdn": ("cdn", False, False, None),
-    "counter": ("counter", False, True, None),
-    "duration": ("duration", False, False, None),
-    "poster": ("poster", False, False, None),
-    "thumbnails": ("thumbnails", False, False, None),
-    "dash": ("dash", False, True, JSON_DESCRIPTOR_DASH),
-    "hls": ("hls", False, False, JSON_DESCRIPTOR_HLS),
-    "quality": ("quality", False, False, None),
-    "qualityVideo": ("qualityVideo", False, False, None),
-    "vast": ("vast", False, False, None),
-    "country": ("country", False, False, None),
-    "city": ("city", False, False, None),
-    "platform": ("platform", False, False, None),
-    "rating": ("rating", False, False, None),
-    "nshowbl": ("nshowbl", False, False, None),
-    "limitRate": ("limitRate", False, False, None),
-    "aBlocklimitRate": ("aBlocklimitRate", False, False, None),
-}
+DataParametersJson = TypedDict("DataParametersJson", {
+'id': str,
+'error': str,
+'domain': str,
+'cdn': str,
+'counter': NotRequired[str],
+'duration': str,
+'poster': str,
+'thumbnails': str,
+'dash': NotRequired[DashJson],
+'hls': HlsJson,
+'quality': bool,
+'qualityVideo': int,
+'vast': bool,
+'country': str,
+'city': str,
+'platform': str,
+'rating': str,
+'nshowbl': bool,
+'limitRate': bool,
+'aBlocklimitRate': bool,
+})
+JSON_DESCRIPTOR_DATA_PARAMETERS = {'id': ('id', False, False, None), 'error': ('error', False, False, None), 'domain': ('domain', False, False, None), 'cdn': ('cdn', False, False, None), 'counter': ('counter', False, True, None), 'duration': ('duration', False, False, None), 'poster': ('poster', False, False, None), 'thumbnails': ('thumbnails', False, False, None), 'dash': ('dash', False, True, JSON_DESCRIPTOR_DASH), 'hls': ('hls', False, False, JSON_DESCRIPTOR_HLS), 'quality': ('quality', False, False, None), 'qualityVideo': ('qualityVideo', False, False, None), 'vast': ('vast', False, False, None), 'country': ('country', False, False, None), 'city': ('city', False, False, None), 'platform': ('platform', False, False, None), 'rating': ('rating', False, False, None), 'nshowbl': ('nshowbl', False, False, None), 'limitRate': ('limitRate', False, False, None), 'aBlocklimitRate': ('aBlocklimitRate', False, False, None)}
 
-PageAniboomType = TypedDict(
-    "PageAniboomType",
-    {
-        "data_parameters": DataParametersJson,
-        "hls": str,
-        "dash": str,
-    },
-)
-
-
+PageAniboomType = TypedDict("PageAniboomType", {
+    'data_parameters': DataParametersJson,
+    'hls': str,
+    'dash': str,
+})
 class PageAniboom:
     '\nExtract MPD and M3U8 urls\n\nNOTE: use data_parameters instead hls and dash keys for get urls\n\nRequired `referer="https://animego.org/` HEADER (.me, .club?)\n\nUSAGE:\n    1. GET <PLAYER_LINK> (e.g. https://aniboom.one/embed/6BmMbB7MxWO?episode=1&translation=30)\n    2. PARSE. If pre-unescape response before parse - css selector may not find attribute\n    3. For video playing, url required next headers:\n\n    - Referer="https://aniboom.one/"\n    - Accept-Language="ru-RU"  # INCREASE DOWNLOAD SPEED with this static value\n    - Origin="https://aniboom.one"\nISSUES:\n    - 403 Forbidden if request sent not from CIS region\n    - KEYS SHOULD BE STARTED IN Title Case else hls/mpd links returns 403 error\n    - Sometimes, aniboom backend missing MPD key and returns M3U8 url. Check this value before usage:\n\n    https://github.com/vypivshiy/ani-cli-ru/issues/29\n\n    Expected json signature (LOOK at dash.src and hls.src keys):\n\n    { ...\n    "dash":"{\\"src\\":\\"https:.../abcdef.mpd\\",\\\n    "type\\":\\"application\\\\\\/dash+xml\\"}",\n    "hls":"{\\"src\\":\\"https:...\\\\\\/master_device.m3u8\\",\n    \\"type\\":\\"application\\\\\\/x-mpegURL\\"}"\n\n    ... }\n\n    MAYBE returns this:\n\n     { ...\n    "dash":"{\\"src\\":\\"https:...master_device.m3u8\\",\\\n    "type\\":\\"application\\\\\\/dash+xml\\"}",\n    "hls":"{\\"src\\":\\"https:...master_device.m3u8\\",\n    \\"type\\":\\"application\\\\\\/x-mpegURL\\"}"\n\n    ... }'
-
     def __init__(self, document: Union[str, HtmlElement]) -> None:
         if isinstance(document, str):
             self._doc = html.fromstring(document.strip() or FALLBACK_HTML_STR)
         else:
             self._doc = document
         self._expr_data = self._init_expr_data(self._doc)
-
     def _init_expr_data(self, v: HtmlElement) -> str:
-        v1 = v.cssselect("#video[data-parameters]")[0]
-        v2 = v1.get("data-parameters", "")
+        v1 = v.cssselect('#video[data-parameters]')[0]
+        v2 = v1.get('data-parameters', '')
         return v2
-
     @classmethod
     async def async_fetch(cls, client: httpx2.AsyncClient, *, url_aniboom_player: str, **kwargs: Any) -> "PageAniboom":
         _kw: Dict[str, Any] = {}
-        _kw["headers"] = {
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer": "https://animego.me/",
-        }
+        _kw["headers"] = {'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Referer': 'https://animego.me/'}
         for _k, _v in kwargs.items():
             if isinstance(_kw.get(_k), dict) and isinstance(_v, dict):
                 _kw[_k] = {**_kw[_k], **_v}
             else:
                 _kw[_k] = _v
         _resp = await client.request(
-            "GET",
+            'GET',
             url_aniboom_player,
             **_kw,
         )
         _resp.raise_for_status()
         _body = _resp.text
         return cls(_body)
-
     def _parse_data_parameters(self, v: HtmlElement) -> DataParametersJson:
         v1 = self._expr_data
         v2 = std_unescape_text(v1)
         v3 = ssc_json_project(json.loads(v2), JSON_DESCRIPTOR_DATA_PARAMETERS)
         return v3
-
     def _parse_hls(self, v: HtmlElement) -> str:
         v1 = self._expr_data
-        v2 = std_repl_map(v1, {"\\": "", "&quot;": '"'})
-        v3 = std_re_search(
-            '"hls":"{"src":"(https?.*?\\.m3u8)"',
-            v2,
-            'aniboom_parser.kdl:117:9 re-match failed at PageAniboom.hls pattern="hls":"{"src":"(https?.*?\\.m3u8)"',
-        )
+        v2 = std_repl_map(v1, {'\\': '', '&quot;': '"'})
+        v3 = std_re_search('"hls":"{"src":"(https?.*?\\.m3u8)"', v2, 'aniboom_parser.kdl:117:9 re-match failed at PageAniboom.hls pattern="hls":"{"src":"(https?.*?\\.m3u8)"')
         return v3
-
     def _parse_dash(self, v: HtmlElement) -> str:
         v1 = self._expr_data
-        v2 = std_repl_map(v1, {"\\": "", "&quot;": '"'})
-        v3 = std_re_search(
-            '"dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"',
-            v2,
-            'aniboom_parser.kdl:126:9 re-match failed at PageAniboom.dash pattern="dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"',
-        )
+        v2 = std_repl_map(v1, {'\\': '', '&quot;': '"'})
+        v3 = std_re_search('"dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"', v2, 'aniboom_parser.kdl:126:9 re-match failed at PageAniboom.dash pattern="dash":"{"src":"(https?.*?\\.(?:mpd|m3u8))"')
         return v3
-
     def parse(self) -> PageAniboomType:
         return {
-            "data_parameters": self._parse_data_parameters(self._doc),
-            "hls": self._parse_hls(self._doc),
-            "dash": self._parse_dash(self._doc),
-        }
+            'data_parameters': self._parse_data_parameters(self._doc),
+            'hls': self._parse_hls(self._doc),
+            'dash': self._parse_dash(self._doc),
+            }
