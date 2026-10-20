@@ -4,7 +4,7 @@ version = "0.12.0"
 description = "Anime extractors api implementation"
 license = "MIT"
 readme = "README.MD"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 keywords = [
     "anime",
     "api",
@@ -12,14 +12,13 @@ keywords = [
     "russia",
     "asyncio",
     "parser",
-    "httpx",
+    "httpx2",
     "dev"
 ]
 classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -31,7 +30,7 @@ classifiers = [
 dependencies = [
     "attrs>=25.3.0",
     "cssselect>=1.2.0",
-    "httpx[brotli,http2,socks]>=0.28.1",
+    "httpx2[brotli,http2,socks]>=2.13.1",
     "lxml>=6.0.2",
     "typing-extensions>=4.12.2 ; python_full_version < '3.11'",
 ]
@@ -69,7 +68,7 @@ include = [
 ]
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.10"
 pretty = true
 explicit_package_bases = true  # anicli_api.player issue
 ignore_missing_imports = true
@@ -84,7 +83,7 @@ exclude = [
 files=["anicli_api/*"]
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py310"
 line-length = 120
 exclude = [
     "examples",

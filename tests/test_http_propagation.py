@@ -444,9 +444,7 @@ def test_sameband_preserves_clients_through_episode_and_source():
         http_async=async_,
     )
 
-    episodes = anime._extract(
-        [{"title": "Episode 1", "file": "[720p]/video/episode.m3u8", "thumbnails": ""}]
-    )
+    episodes = anime._extract([{"title": "Episode 1", "file": "[720p]/video/episode.m3u8", "thumbnails": ""}])
     source = episodes[0].get_sources()[0]
 
     assert episodes[0].http is sync

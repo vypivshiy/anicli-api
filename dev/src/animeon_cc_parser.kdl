@@ -1,0 +1,158 @@
+(array)json SearchResponse {
+    anime_poster str
+    anime_url str
+    id str
+    kind str
+    material_data SearchMaterialData {
+        anime_genres (array)str
+        anime_poster str
+        episodes_aired int
+        episodes_total int
+        poster_url str
+        shikimori_rating float
+    }
+    news_count int
+    poster str
+    rating float
+    shikimori_id str // string int
+    status str
+    title str
+    title_orig str
+    votes_count int
+    year int
+}
+
+// ANIME RESPONSE
+json AnimeResponse {
+    anime_poster str
+    anime_url str
+    blocked_in_by bool
+    blocked_in_ru bool
+    description str
+    disabled bool
+    episode_screenshots (dict)EpisodeScreenshots { @key int; @value (array)str; }
+    episodes_available int
+    franchise Franchise {
+        id str
+        shikimori_id str
+        links (array)Links {
+            id int
+            source_id int
+            target_id int
+            source int
+            weight int
+            relation str
+        }
+        nodes (array)Node {
+            id int
+            date int
+            name str
+            image_url str
+            url str
+            year int
+            kind str
+            weight int
+            anime_link str
+            poster_url str
+            slug str
+            kind_key str
+            status str
+            episodes_total int
+            episodes_aired int
+            score float
+            episodes_available int
+            has_self_hosted	bool
+        }
+        current_id int
+    }
+    franchise_key int
+    franchise_titles int
+    genres (array)str
+    has_self_hosted	bool
+    id	str
+    imdb_id	str
+    kind str
+    kinopoisk_id str
+    kodik_id str
+    material_data MaterialData {
+        aired_at str
+        aired_precision str?
+        anime_description str
+        anime_genres (array)str
+        anime_kind str
+        anime_poster str
+        anime_status str
+        anime_studios (array)str
+        anime_title	str
+        description str	
+        duration int
+        episodes_aired int
+        episodes_total int
+        imdb_rating	float
+        kinopoisk_rating float
+        next_episode_at	str?
+        poster_url str
+        rating_mpaa str
+        screenshots	(array)str
+        shikimori_rating float
+        shikimori_votes	int
+        title_en str
+        year int
+    }
+    news_count int
+    other_title	str
+    poster str
+    rating float?
+    related	@skip // ???
+    self_hosted SelfHosted {
+        available bool
+        episodes (array)str // [ "20", "8", "6", "7", "21", "30", "31", "4", "22", "37", ... ]
+        translations (dict)SelfHostedTranslations {
+            @key str
+            @value (array)str  // [ "jap", "Мега-Аниме", "СВ-Дубль", ... ]
+        }
+    }
+    seo_data @skip // лень аннотировать + дублирует данные
+    shikimori_id str
+    status str
+    title str
+    title_orig str
+    trailer_id str
+    trailer_published_at str // datetime
+    translations (dict)Translation {
+        @key str // dubber key
+        @value TranslationValue {
+            episodes (dict)EpisodeMap {
+                @key int // num
+                @value EpisodeValue {
+                    link str // player url
+                    screenshots @skip // can be null
+                }
+            }
+            is_active bool
+            season int
+            type str 
+            viewers int
+            watch_seconds int
+        }
+    }
+    use_seo_data bool
+    votes_count	int
+    year int
+}
+
+(rest)struct ApiAnimeon {
+    @request name=get-search \
+        response=SearchResponse \
+        "curl https://animeon.cc/api/search?q={{query}}&limit={{limit:int}}" // default 50
+
+    @request name=get-ongoing \
+        response=SearchResponse \
+        "curl https://animeon.cc/api/anime?status=ongoing&sort=updated&limit={{limit:int}}" // default 50
+
+    // принимает slug url и shikimori id
+    // например, "tetrad-smerti-1535" или "1535"
+    @request name=get-anime \
+        response=AnimeResponse \
+        "curl https://animeon.cc/api/anime/{{slug}}"  
+}

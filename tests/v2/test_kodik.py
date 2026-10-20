@@ -79,10 +79,7 @@ def test_kodik_url_rules():
         assert not (Kodik == url)
 
     # Test URL normalization
-    assert (
-        Kodik.normalize_url("//kodikplayer.com/seria/1/a/720p")
-        == "https://kodikplayer.com/seria/1/a/720p"
-    )
+    assert Kodik.normalize_url("//kodikplayer.com/seria/1/a/720p") == "https://kodikplayer.com/seria/1/a/720p"
 
 
 def test_base_player_abstract():
@@ -200,11 +197,7 @@ def test_kodik_sync_with_asyncio_run():
         if "/ftor" in url:
             return httpx.Response(
                 200,
-                json={
-                    "links": {
-                        "720": [{"src": "https://cdn.example.com/720.mp4:hls:manifest.m3u8"}]
-                    }
-                },
+                json={"links": {"720": [{"src": "https://cdn.example.com/720.mp4:hls:manifest.m3u8"}]}},
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
@@ -230,11 +223,7 @@ async def test_kodik_source_context_forwarding():
         if "/ftor" in url:
             return httpx.Response(
                 200,
-                json={
-                    "links": {
-                        "360": [{"src": "https://cdn.example.com/360.mp4:hls:manifest.m3u8"}]
-                    }
-                },
+                json={"links": {"360": [{"src": "https://cdn.example.com/360.mp4:hls:manifest.m3u8"}]}},
             )
         # Capture page GET request headers
         nonlocal captured_page_headers
@@ -273,11 +262,7 @@ async def test_kodik_registry_dispatch():
         if "/ftor" in url:
             return httpx.Response(
                 200,
-                json={
-                    "links": {
-                        "480": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}]
-                    }
-                },
+                json={"links": {"480": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}]}},
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 
@@ -394,11 +379,7 @@ async def test_kodik_expired_api_path_refresh_retry():
             post_attempts += 1
             return httpx.Response(
                 200,
-                json={
-                    "links": {
-                        "720": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}]
-                    }
-                },
+                json={"links": {"720": [{"src": "https://cdn.example.com/480.mp4:hls:manifest.m3u8"}]}},
             )
         return httpx.Response(200, text=MOCK_HTML_PAGE)
 

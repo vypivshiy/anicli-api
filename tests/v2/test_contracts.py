@@ -743,10 +743,17 @@ def test_base_provider_extract_id_always_returns_str():
     from anicli_api.v2.source.base import BaseProvider
 
     class DummyProvider(BaseProvider):
-        async def search(self, query: str, page: int = 1): return []
-        async def get_anime(self, target: Any): raise NotImplementedError
-        async def get_episodes(self, target: Any): return []
-        async def get_sources(self, target: Any): return []
+        async def search(self, query: str, page: int = 1):
+            return []
+
+        async def get_anime(self, target: Any):
+            raise NotImplementedError
+
+        async def get_episodes(self, target: Any):
+            return []
+
+        async def get_sources(self, target: Any):
+            return []
 
     p = DummyProvider(http=MagicMock())
     assert p.extract_id(12345) == "12345"
@@ -757,4 +764,3 @@ def test_base_provider_extract_id_always_returns_str():
     assert isinstance(p.extract_id("https://site.org/anime/42-title.html"), str)
     assert p.extract_id(SearchResult(id="999", title="T", url="U")) == "999"
     assert isinstance(p.extract_id(SearchResult(id="999", title="T", url="U")), str)
-

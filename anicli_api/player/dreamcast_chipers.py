@@ -7,6 +7,10 @@ import json
 import re
 import urllib.parse
 from typing import Any, TypedDict, cast
+from anicli_api2.providers._parsers.dreamerscast_parser import PageAnime
+from anicli_api2.exceptions import APIExtractorError
+from anicli_api2.extractors.base import VideoExtractor
+from anicli_api2.models import Source, Video
 
 
 # parsed result type
@@ -232,6 +236,16 @@ def extract_playlist(player_js_packed_response: str, player_encoded: str) -> T_P
 
     return playlist
 
+
+
+class Dreamcast(VideoExtractor):
+    URL_PATTERN = re.compile(r"""
+dreamerscast.com/home/release/.*
+""", re.X)
+    async def extract(self, source: str | Source[Any]) -> list[Video[Any]]:
+        source_url = source.url if isinstance(source, Source) else source
+
+        resp = self.client
 
 if __name__ == "__main__":
     import httpx

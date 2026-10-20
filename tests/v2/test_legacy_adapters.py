@@ -638,5 +638,3 @@ def test_generic_legacy_adapter_errors_and_setters():
     assert adapter.provider.http is new_async
 
     adapter.close()
-
-

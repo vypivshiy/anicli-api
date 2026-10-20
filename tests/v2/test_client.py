@@ -97,6 +97,7 @@ def test_runner_basic_execution() -> None:
 
 def test_runner_sequential_execution() -> None:
     with BackgroundRunner() as runner:
+
         async def work(n: int) -> int:
             return n * 2
 
@@ -106,6 +107,7 @@ def test_runner_sequential_execution() -> None:
 
 def test_runner_concurrent_threads() -> None:
     with BackgroundRunner() as runner:
+
         async def worker(tid: int) -> int:
             await asyncio.sleep(0.02)
             return tid * 10
@@ -122,6 +124,7 @@ def test_runner_concurrent_threads() -> None:
 
 def test_runner_exception_propagation() -> None:
     with BackgroundRunner() as runner:
+
         async def faulty() -> None:
             await asyncio.sleep(0.01)
             raise ValueError("Something broke inside coroutine")
@@ -132,6 +135,7 @@ def test_runner_exception_propagation() -> None:
 
 def test_runner_timeout() -> None:
     with BackgroundRunner() as runner:
+
         async def slow() -> None:
             await asyncio.sleep(1.0)
 
@@ -820,4 +824,3 @@ async def test_safe_synchronous_execution_from_running_event_loop() -> None:
         assert len(legacy_sources) > 0
     finally:
         adapter.close()
-

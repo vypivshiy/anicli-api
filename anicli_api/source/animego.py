@@ -409,10 +409,7 @@ class Source(BaseSource):
         try:
             media = v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
             if media.streams:
-                return [
-                    Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
-                    for s in media.streams
-                ]
+                return [Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers) for s in media.streams]
         except Exception:
             pass
         return list(super().get_videos(headers=headers, cookies=cookies, timeout=timeout))
@@ -446,10 +443,7 @@ class Source(BaseSource):
         try:
             media = await v2.get_media(target, headers=headers, cookies=cookies, timeout=timeout)
             if media.streams:
-                return [
-                    Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers)
-                    for s in media.streams
-                ]
+                return [Video(type=s.format, quality=s.quality, url=s.url, headers=s.headers) for s in media.streams]
         except Exception:
             pass
         return list(await super().a_get_videos(headers=headers, cookies=cookies, timeout=timeout))
