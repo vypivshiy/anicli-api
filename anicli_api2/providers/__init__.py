@@ -8,18 +8,21 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .aniliberty import Aniliberty
     from .animego import AnimeGo
+    from .animevost import AnimeVost
     from .base import BaseProvider
 
 __all__ = (
     "Aniliberty",
     "AnimeGo",
+    "AnimeVost",
     "BaseProvider",
 )
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
-    "BaseProvider": (".base", "BaseProvider"),
     "Aniliberty": (".aniliberty", "Aniliberty"),
     "AnimeGo": (".animego", "AnimeGo"),
+    "AnimeVost": (".animevost", "AnimeVost"),
+    "BaseProvider": (".base", "BaseProvider"),
 }
 
 
