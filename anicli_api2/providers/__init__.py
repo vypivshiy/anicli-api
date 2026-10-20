@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .aniliberty import Aniliberty
     from .animego import AnimeGo
+    from .animelib import AnimeLib
     from .animevost import AnimeVost
     from .base import BaseProvider
     from .dreamerscast import DreamersCast
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 __all__ = (
     "Aniliberty",
     "AnimeGo",
+    "AnimeLib",
     "AnimeVost",
     "BaseProvider",
     "DreamersCast",
@@ -27,6 +29,7 @@ __all__ = (
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "Aniliberty": (".aniliberty", "Aniliberty"),
     "AnimeGo": (".animego", "AnimeGo"),
+    "AnimeLib": (".animelib", "AnimeLib"),
     "AnimeVost": (".animevost", "AnimeVost"),
     "BaseProvider": (".base", "BaseProvider"),
     "DreamersCast": (".dreamerscast", "DreamersCast"),
