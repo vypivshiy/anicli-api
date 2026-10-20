@@ -10,12 +10,14 @@ if TYPE_CHECKING:
     from .animego import AnimeGo
     from .animevost import AnimeVost
     from .base import BaseProvider
+    from .sameband import SameBand
 
 __all__ = (
     "Aniliberty",
     "AnimeGo",
     "AnimeVost",
     "BaseProvider",
+    "SameBand",
 )
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
@@ -23,11 +25,22 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "AnimeGo": (".animego", "AnimeGo"),
     "AnimeVost": (".animevost", "AnimeVost"),
     "BaseProvider": (".base", "BaseProvider"),
+    "SameBand": (".sameband", "SameBand"),
 }
 
 
 def __getattr__(name: str) -> Any:
-    """Лениво загружает класс провайдера при первом обращении к атрибуту пакета."""
+    """Лениво импортирует и кэширует класс провайдера при первом обращении к атрибуту пакета.
+
+    Args:
+        name: Имя экспортируемого атрибута.
+
+    Returns:
+        Класс провайдера или базовый класс :class:`BaseProvider`.
+
+    Raises:
+        AttributeError: Если атрибут с указанным именем не зарегистрирован.
+    """
     if name in _LAZY_IMPORTS:
         module_path, attr_name = _LAZY_IMPORTS[name]
         module = importlib.import_module(module_path, __package__)
