@@ -16,7 +16,6 @@ import re
 from re import Pattern
 from typing import Any, ClassVar, TypedDict, cast
 
-from .. import extractors
 from ..exceptions import APIProviderError
 from ..models import (
     Anime,
@@ -25,8 +24,6 @@ from ..models import (
     OngoingItem,
     SearchItem,
     Source,
-    SourceTarget,
-    Video,
 )
 from ._parsers import yummy_anime_me_parser as p
 from .base import BaseProvider
@@ -104,16 +101,10 @@ class YummyAnime(BaseProvider):
             iframe_url: Нормализованный HTTP/HTTPS URL на embed-страницу плеера.
 
         Returns:
-            ``True``, если один из классов в :mod:`anicli_api2.extractors` возвращает
-            ``True`` при вызове ``suitable(iframe_url)``, иначе ``False``.
+            ``True``, если :meth:`_find_extractor` находит подходящий экстрактор в
+            :mod:`anicli_api2.extractors`, иначе ``False``.
         """
-        for name in extractors.__all__:
-            if name == "VideoExtractor":
-                continue
-            extractor_cls = getattr(extractors, name)
-            if extractor_cls.suitable(iframe_url):
-                return True
-        return False
+        return cls._find_extractor(iframe_url) is not None
 
     async def search(self, query: str) -> list[SearchItem[T_CatalogExtra]]:
         """Выполняет поиск аниме по текстовому запросу через ``GET /anime``.
@@ -297,26 +288,3 @@ class YummyAnime(BaseProvider):
             )
             for v in videos
         ]
-
-    async def get_videos(self, source: SourceTarget[Any]) -> list[Video[Any]]:
-        """Извлекает прямые видеопотоки из выбранного источника через зарегистрированные экстракторы.
-
-        Делегирует разрешение ссылки ``source.url`` базовому методу
-        :meth:`BaseProvider.get_videos`, который автоматически подбирает подходящий
-        :class:`~anicli_api2.extractors.base.VideoExtractor` (например,
-        :class:`~anicli_api2.extractors.CdnVideoHub`, :class:`~anicli_api2.extractors.Kodik`,
-        :class:`~anicli_api2.extractors.Sibnet`, :class:`~anicli_api2.extractors.Aniboom`
-        или :class:`~anicli_api2.extractors.Aksor`).
-
-        Args:
-            source: Объект :class:`~anicli_api2.models.Source` из :meth:`get_sources`
-                или прямая ссылка на iframe-плеер.
-
-        Returns:
-            Список доступных видеопотоков :class:`~anicli_api2.models.Video`.
-
-        Raises:
-            APIExtractorError: Если у источника отсутствует URL, плеер не поддерживается
-                или извлечение видеопотоков завершилось ошибкой.
-        """
-        return await super().get_videos(source)

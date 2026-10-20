@@ -285,12 +285,36 @@ class BaseProvider:
         """
         pass
 
+    @classmethod
+    def _find_extractor(cls, url: MaybeUrl) -> type[extractors.VideoExtractor] | None:
+        """Находит подходящий класс :class:`~anicli_api2.extractors.base.VideoExtractor` для ``url``.
+
+        Перебирает зарегистрированные в :mod:`anicli_api2.extractors` экстракторы
+        и возвращает первый класс, для которого ``suitable(url)`` истинно.
+
+        Args:
+            url: HTTP/HTTPS ссылка на embed-страницу плеера или ``None``.
+
+        Returns:
+            Подходящий подкласс :class:`~anicli_api2.extractors.base.VideoExtractor`
+            или ``None``, если ни один экстрактор не поддерживает данный ``url``.
+        """
+        if not url:
+            return None
+        for name in extractors.__all__:
+            if name == "VideoExtractor":
+                continue
+            extractor_cls: type[extractors.VideoExtractor] = getattr(extractors, name)
+            if extractor_cls.suitable(url):
+                return extractor_cls
+        return None
+
     async def get_videos(self, source: SourceTarget[Any]) -> list[Video[Any]]:
         """Извлекает прямые медиапотоки :class:`Video` из выбранного источника :class:`Source` или URL.
 
         Базовая реализация предназначена для провайдеров, использующих сторонние
         видеоплееры: она перебирает все зарегистрированные :class:`~anicli_api2.extractors.base.VideoExtractor`
-        в пакете :mod:`anicli_api2.extractors`, находит подходящий через ``suitable(url)``
+        в пакете :mod:`anicli_api2.extractors`, находит подходящий через :meth:`_find_extractor`
         и делегирует ему вызов ``extract(source)``.
 
         Провайдеры с собственным внутренним CDN / API (где ``Source.url is None`` и потоки
@@ -314,12 +338,9 @@ class BaseProvider:
                 f"Source {source!r} does not contain an external player URL. "
                 f"Provider {self.__class__.__name__} must override get_videos() for internal streams."
             )
-        for name in extractors.__all__:
-            if name == "VideoExtractor":
-                continue
-            extractor_cls = getattr(extractors, name)
-            if extractor_cls.suitable(url):
-                return await extractor_cls(self.client).extract(source)
+        extractor_cls = self._find_extractor(url)
+        if extractor_cls is not None:
+            return await extractor_cls(self.client).extract(source)
         raise APIExtractorError(f"No suitable video extractor found for URL: {url}")
 
     async def __aenter__(self):

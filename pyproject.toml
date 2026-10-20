@@ -79,6 +79,8 @@ exclude = [
     # ssc-gen auto-generated modules (parsers + runtime helpers)
     "^anicli_api/source/parsers/",
     "^anicli_api/player/parsers/",
+    "anicli_api2/providers/_parsers/",
+    "anicli_api2/extractors/_parsers/",
 ]
 files=["anicli_api/*"]
 
@@ -91,6 +93,8 @@ exclude = [
     "__template__.py",  # templates
     "anicli_api/source/parsers",
     "anicli_api/player/parsers",
+    "anicli_api2/providers/_parsers/",
+    "anicli_api2/extractors/_parsers/",
     "anicli_api/source/animeon_cc.py",
 ]
 

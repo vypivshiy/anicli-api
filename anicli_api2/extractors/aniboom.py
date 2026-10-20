@@ -103,18 +103,13 @@ class Aniboom(VideoExtractor):
             raise APIExtractorError(f"[Aniboom] HTTP {resp.status_code} while fetching {source_url}")
 
         try:
-            parser = p.PageAniboom(resp.text)
-            try:
-                page = parser.parse()
-                data_params: Mapping[str, Any] = page.get("data_parameters", {})
-                dash_fallback = page.get("dash") or ""
-                hls_fallback = page.get("hls") or ""
-            except Exception:
-                data_params = parser._parse_data_parameters(parser._doc)
-                dash_fallback = ""
-                hls_fallback = ""
+            page = p.PageAniboom(resp.text).parse()
         except Exception as exc:
             raise APIExtractorError(f"[Aniboom] Failed to parse player page {source_url}: {exc}") from exc
+
+        data_params: Mapping[str, Any] = page.get("data_parameters", {})
+        dash_fallback = page.get("dash") or ""
+        hls_fallback = page.get("hls") or ""
 
         dash_src = _extract_stream_src(data_params.get("dash"), dash_fallback)
         hls_src = _extract_stream_src(data_params.get("hls"), hls_fallback)

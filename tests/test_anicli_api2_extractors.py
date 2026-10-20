@@ -266,9 +266,11 @@ async def test_kodik_extract_dynamic_resolutions_single_720p_and_refreshes_api_p
 
     url = "https://kodik.info/seria/1051016/af405efc5e061f5ac344d4811de3bc16/720p"
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
-        videos = await Kodik(client).extract(url)
+        extractor = Kodik(client)
+        videos = await extractor.extract(url)
 
-    assert Kodik.API_PATH == "/kor"
+    assert extractor._api_path == "/kor"
+    assert Kodik.API_PATH == "/expired_endpoint"
     assert seen_paths == [
         "/seria/1051016/af405efc5e061f5ac344d4811de3bc16/720p",
         "/expired_endpoint",
@@ -687,6 +689,7 @@ async def test_cdnvideohub_extract_from_page_params_extra() -> None:
     [
         "https://animego.me/cdn-iframe/63489/1/3?dubbing=Dream%20Cast",
         "https://animego.me/cdn-iframe/63489/Dream%20Cast/1/3",
+        "https://www.animego.me/cdn-iframe/63489/Dream%20Cast/1/3",
     ],
 )
 async def test_cdnvideohub_extract_from_animego_iframe_urls(iframe_url: str) -> None:
@@ -716,10 +719,12 @@ async def test_cdnvideohub_extract_from_animego_iframe_urls(iframe_url: str) -> 
         transport=httpx2.MockTransport(handler),
     ) as client:
         videos = await CdnVideoHub(client).extract(source)
+        direct_videos = await CdnVideoHub(client).extract(iframe_url)
 
     assert len(videos) == 5
     assert videos[-2].format == "m3u8"
     assert videos[-1].format == "mpd"
+    assert direct_videos == videos
 
 
 async def test_cdnvideohub_extract_from_yummyanime_iframe_url() -> None:
