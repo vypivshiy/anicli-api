@@ -78,6 +78,20 @@ async def _empty_gen() -> AsyncGenerator[bytes, None]:
         yield b""
 
 
+def _build_manifest_response(payload: bytes, content_type: str, status_code: int) -> ProxyResponse:
+    """Сформировать :class:`ProxyResponse` для перезаписанного манифеста (HLS/DASH)."""
+
+    async def _gen() -> AsyncGenerator[bytes, None]:
+        yield payload
+
+    resp_headers = {
+        "Content-Type": content_type,
+        "Cache-Control": "no-cache",
+        "Access-Control-Allow-Origin": "*",
+    }
+    return ProxyResponse(content=_gen(), headers=resp_headers, status_code=status_code)
+
+
 def resolve_stream_mode(format_or_url: str) -> Literal["hls", "dash", "binary"]:
     """Определить режим проксирования по названию формата или URL-адресу.
 
@@ -153,16 +167,11 @@ async def reverse_stream_hls(
             out_lines.append(url_rewriter(abs_url))
 
     payload = "\n".join(out_lines).encode("utf-8")
-
-    async def _gen() -> AsyncGenerator[bytes, None]:
-        yield payload
-
-    resp_headers = {
-        "Content-Type": "application/vnd.apple.mpegurl",
-        "Cache-Control": "no-cache",
-        "Access-Control-Allow-Origin": "*",
-    }
-    return ProxyResponse(content=_gen(), headers=resp_headers, status_code=resp.status_code)
+    return _build_manifest_response(
+        payload,
+        content_type="application/vnd.apple.mpegurl",
+        status_code=resp.status_code,
+    )
 
 
 async def reverse_stream_dash(
@@ -222,15 +231,11 @@ async def reverse_stream_dash(
     except (etree.XMLSyntaxError, ValueError):
         payload = raw_content
 
-    async def _gen() -> AsyncGenerator[bytes, None]:
-        yield payload
-
-    resp_headers = {
-        "Content-Type": "application/dash+xml",
-        "Cache-Control": "no-cache",
-        "Access-Control-Allow-Origin": "*",
-    }
-    return ProxyResponse(content=_gen(), headers=resp_headers, status_code=resp.status_code)
+    return _build_manifest_response(
+        payload,
+        content_type="application/dash+xml",
+        status_code=resp.status_code,
+    )
 
 
 async def reverse_stream_binary(
@@ -331,19 +336,16 @@ async def stream(
 
     effective_headers: Mapping[str, str] | None = merged_headers if merged_headers else None
 
-    if resolved_mode == "hls":
+    if resolved_mode in ("hls", "dash"):
         if url_rewriter is None:
-            raise ValueError("url_rewriter is required when stream mode is 'hls'")
-        return await reverse_stream_hls(
-            target_url,
-            client,
-            url_rewriter,
-            headers=effective_headers,
-        )
-
-    if resolved_mode == "dash":
-        if url_rewriter is None:
-            raise ValueError("url_rewriter is required when stream mode is 'dash'")
+            raise ValueError(f"url_rewriter is required when stream mode is '{resolved_mode}'")
+        if resolved_mode == "hls":
+            return await reverse_stream_hls(
+                target_url,
+                client,
+                url_rewriter,
+                headers=effective_headers,
+            )
         return await reverse_stream_dash(
             target_url,
             client,
