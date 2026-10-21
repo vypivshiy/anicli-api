@@ -12,6 +12,7 @@ from anicli_api2.exceptions import APIExtractorError
 from anicli_api2.extractors._parsers import cdnvideohub_parser as p
 from anicli_api2.extractors.base import VideoExtractor
 from anicli_api2.models import Source, SourceTarget, Video
+from anicli_api2.tools.manifest import expand_videos
 
 
 def _build_req_kwargs(
@@ -153,7 +154,7 @@ class CdnVideoHub(VideoExtractor):
         if not videos:
             raise APIExtractorError(f"[CdnVideoHub] No playable video streams found for vk_id={vk_id!r}")
 
-        return videos
+        return await expand_videos(videos, self.client)
 
     async def playlist_from_page_params(
         self,

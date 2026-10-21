@@ -26,6 +26,7 @@ from anicli_api2.models import (
 )
 from anicli_api2.providers._parsers import dreamerscast_parser as p
 from anicli_api2.providers.base import BaseProvider
+from anicli_api2.tools.manifest import expand_videos
 
 
 class T_Vars(TypedDict, total=False):
@@ -523,15 +524,18 @@ class DreamersCast(BaseProvider):
         ]
 
     async def get_videos(self, source: SourceTarget[T_SourceExtra]) -> list[Video[Any]]:
-        """Извлекает прямые потоки `1080p` (`m3u8` и `mpd`) из расшифрованной строки `file`.
+        """Извлекает видеопотоки (`m3u8` и `mpd`) из расшифрованной строки `file`.
 
-        Потоки упорядочиваются так, чтобы HLS (`m3u8`) шёл первым, а DASH (`mpd`) — вторым.
+        Потоки упорядочиваются так, чтобы HLS (`m3u8`) шёл первым, а DASH (`mpd`) — вторым,
+        после чего мастер-манифесты автоматически раскрываются через
+        :func:`~anicli_api2.tools.manifest.expand_videos` (с сохранением исходных `1080p`
+        записей при недоступности манифестов).
 
         Args:
             source: Объект :class:`Source`, полученный из :meth:`get_sources`.
 
         Returns:
-            Список объектов :class:`Video` с разрешением `1080`.
+            Список объектов :class:`Video`.
 
         Raises:
             APIExtractorError: Если передан не :class:`Source` или не найдено ни одного видеопотока.
@@ -551,4 +555,4 @@ class DreamersCast(BaseProvider):
         videos.reverse()  # m3u8 first, mpd second
         if not videos:
             raise APIExtractorError("[DreamersCast] No video streams found")
-        return videos
+        return await expand_videos(videos, self.client)
