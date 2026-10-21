@@ -364,10 +364,15 @@ async def test_aniboom_extract_mpd_and_hls_with_headers_and_cookies(double_encod
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
         videos = await Aniboom(client).extract(source)
 
-    assert len(seen) == 1
+    assert len(seen) == 3
     assert seen[0].headers["Referer"] == "https://animego.me/"
     assert seen[0].headers["X-Custom"] == "boom"
     assert "ab_sid=val1" in seen[0].headers["cookie"]
+    assert [r.url.path for r in seen[1:]] == ["/stream/manifest.mpd", "/stream/master_device.m3u8"]
+    for manifest_req in seen[1:]:
+        assert manifest_req.headers["Referer"] == Aniboom.VIDEO_HEADERS["Referer"]
+        assert manifest_req.headers["Accept-Language"] == Aniboom.VIDEO_HEADERS["Accept-Language"]
+        assert manifest_req.headers["Origin"] == Aniboom.VIDEO_HEADERS["Origin"]
 
     assert len(videos) == 2
     assert videos[0] == Video(
@@ -382,6 +387,73 @@ async def test_aniboom_extract_mpd_and_hls_with_headers_and_cookies(double_encod
         format="m3u8",
         headers=dict(Aniboom.VIDEO_HEADERS),
     )
+
+
+async def test_aniboom_extract_expands_master_hls_and_dash_manifests() -> None:
+    html_body = _build_aniboom_html(
+        hls_src="https://s1.aniboom.one/stream/master_device.m3u8",
+        dash_src="https://s1.aniboom.one/stream/manifest.mpd",
+    )
+    hls_master = """#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Russian",DEFAULT=YES,AUTOSELECT=YES,URI="audio/ru/index.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=854x480,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio"
+480/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2100000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio"
+720/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="audio"
+1080/index.m3u8
+"""
+    dash_mpd = """<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+  <Period id="0">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <SegmentTemplate media="chunk-$RepresentationID$-$Number$.m4s" initialization="init-$RepresentationID$.m4s" />
+      <Representation id="v480" width="854" height="480" bandwidth="800000" codecs="avc1.4d401f" />
+      <Representation id="v720" width="1280" height="720" bandwidth="1900000" codecs="avc1.4d401f" />
+      <Representation id="v1080" width="1920" height="1080" bandwidth="3800000" codecs="avc1.640028" />
+    </AdaptationSet>
+    <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="ru">
+      <SegmentTemplate media="chunk-$RepresentationID$-$Number$.m4s" initialization="init-$RepresentationID$.m4s" />
+      <Representation id="a1" bandwidth="192000" audioSamplingRate="48000" codecs="mp4a.40.2" />
+    </AdaptationSet>
+  </Period>
+</MPD>
+"""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "aniboom.one":
+            return httpx2.Response(200, text=html_body)
+        if request.url.path == "/stream/manifest.mpd":
+            return httpx2.Response(200, text=dash_mpd)
+        if request.url.path == "/stream/master_device.m3u8":
+            return httpx2.Response(200, text=hls_master)
+        return httpx2.Response(404)
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        videos = await Aniboom(client).extract("https://aniboom.one/embed/6BmMbB7MxWO")
+
+    assert len(videos) == 4
+    dash_video = videos[0]
+    hls_videos = videos[1:]
+
+    assert dash_video.format == "mpd"
+    assert dash_video.quality == 1080
+    assert dash_video.url == "https://s1.aniboom.one/stream/manifest.mpd"
+    assert dash_video.audio_url is None
+    assert dash_video.headers == dict(Aniboom.VIDEO_HEADERS)
+    assert [r["height"] for r in dash_video.extra["representations"]] == [480, 720, 1080]
+
+    assert [v.quality for v in hls_videos] == [480, 720, 1080]
+    assert [v.url for v in hls_videos] == [
+        "https://s1.aniboom.one/stream/480/index.m3u8",
+        "https://s1.aniboom.one/stream/720/index.m3u8",
+        "https://s1.aniboom.one/stream/1080/index.m3u8",
+    ]
+    for v in hls_videos:
+        assert v.format == "m3u8"
+        assert v.audio_url == "https://s1.aniboom.one/stream/audio/ru/index.m3u8"
+        assert v.headers == dict(Aniboom.VIDEO_HEADERS)
 
 
 async def test_aniboom_extract_handles_m3u8_in_dash_quirk() -> None:
@@ -639,10 +711,12 @@ async def test_cdnvideohub_extract_from_vk_id_extra_uses_per_source_user_agent()
     ) as client:
         videos = await CdnVideoHub(client).extract(source)
 
-    assert len(seen) == 1
+    assert len(seen) == 3
     assert seen[0].url.path == "/api/v1/player/sv/video/-220118987_456241520"
     assert seen[0].headers["X-CVH"] == "1"
     assert "cvh_sid=token" in seen[0].headers["cookie"]
+    assert [r.url.path for r in seen[1:]] == ["/hls/master.m3u8", "/dash/manifest.mpd"]
+    assert all(r.headers["user-agent"] == "PerSourceUA/2.0" for r in seen[1:])
 
     assert [(v.format, v.quality) for v in videos] == [
         ("mp4", 480),
@@ -652,6 +726,88 @@ async def test_cdnvideohub_extract_from_vk_id_extra_uses_per_source_user_agent()
         ("mpd", 1080),
     ]
     assert all(v.headers == {"User-Agent": "PerSourceUA/2.0"} for v in videos)
+
+
+async def test_cdnvideohub_playlist_from_vk_id_expands_hls_and_dash_manifests() -> None:
+    seen_paths: list[str] = []
+    hls_master = """#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Dream Cast",DEFAULT=YES,URI="audio/dc.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=854x480,AUDIO="aud"
+v480/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,AUDIO="aud"
+v720/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,AUDIO="aud"
+v1080/index.m3u8
+"""
+    dash_mpd = """<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+  <Period id="0">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="480p" width="854" height="480" bandwidth="750000">
+        <BaseURL>video/480.mp4</BaseURL>
+      </Representation>
+      <Representation id="720p" width="1280" height="720" bandwidth="1700000">
+        <BaseURL>video/720.mp4</BaseURL>
+      </Representation>
+      <Representation id="1080p" width="1920" height="1080" bandwidth="3300000">
+        <BaseURL>video/1080.mp4</BaseURL>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet contentType="audio" mimeType="audio/mp4">
+      <Representation id="aud_hi" bandwidth="192000" audioSamplingRate="48000">
+        <BaseURL>audio/dc_192k.m4a</BaseURL>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>
+"""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/api/v1/player/sv/video/-220118987_456241520":
+            return httpx2.Response(200, json=CVH_VIDEO_SOURCES_JSON)
+        if request.url.path == "/hls/master.m3u8":
+            return httpx2.Response(200, text=hls_master)
+        if request.url.path == "/dash/manifest.mpd":
+            return httpx2.Response(200, text=dash_mpd)
+        return httpx2.Response(404)
+
+    async with httpx2.AsyncClient(
+        headers={"User-Agent": "CVHClient/2.0"},
+        transport=httpx2.MockTransport(handler),
+    ) as client:
+        videos = await CdnVideoHub(client).playlist_from_vk_id("-220118987_456241520")
+
+    # Direct mp4 streams must not trigger network requests during expand_videos
+    assert seen_paths == [
+        "/api/v1/player/sv/video/-220118987_456241520",
+        "/hls/master.m3u8",
+        "/dash/manifest.mpd",
+    ]
+
+    mp4_videos = [v for v in videos if v.format == "mp4"]
+    hls_videos = [v for v in videos if v.format == "m3u8"]
+    dash_videos = [v for v in videos if v.format == "mpd"]
+
+    assert [v.quality for v in mp4_videos] == [480, 720, 1080]
+    assert all(v.audio_url is None for v in mp4_videos)
+
+    assert [v.quality for v in hls_videos] == [480, 720, 1080]
+    assert [v.url for v in hls_videos] == [
+        "https://cdn.example.test/hls/v480/index.m3u8",
+        "https://cdn.example.test/hls/v720/index.m3u8",
+        "https://cdn.example.test/hls/v1080/index.m3u8",
+    ]
+    assert all(v.audio_url == "https://cdn.example.test/hls/audio/dc.m3u8" for v in hls_videos)
+
+    assert [v.quality for v in dash_videos] == [480, 720, 1080]
+    assert [v.url for v in dash_videos] == [
+        "https://cdn.example.test/dash/video/480.mp4",
+        "https://cdn.example.test/dash/video/720.mp4",
+        "https://cdn.example.test/dash/video/1080.mp4",
+    ]
+    assert all(v.audio_url == "https://cdn.example.test/dash/audio/dc_192k.m4a" for v in dash_videos)
+    assert all(v.headers == {"User-Agent": "CVHClient/2.0"} for v in videos)
 
 
 async def test_cdnvideohub_extract_from_page_params_extra() -> None:

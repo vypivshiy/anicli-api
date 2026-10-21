@@ -12,6 +12,7 @@ from anicli_api2.exceptions import APIExtractorError
 from anicli_api2.extractors._parsers import aniboom_parser as p
 from anicli_api2.extractors.base import VideoExtractor
 from anicli_api2.models import SourceTarget, Video
+from anicli_api2.tools.manifest import expand_videos
 
 
 def _extract_stream_src(raw: Any, fallback: str = "") -> str:
@@ -69,11 +70,15 @@ class Aniboom(VideoExtractor):
     async def extract(self, source: SourceTarget[Any]) -> list[Video[dict[str, Any]]]:
         """Извлекает список видеопотоков (``mpd`` и ``m3u8``) из ссылки или :class:`~anicli_api2.models.Source` Aniboom.
 
+        Мастер-манифесты ``.m3u8`` и ``.mpd`` автоматически раскрываются через
+        :func:`~anicli_api2.tools.manifest.expand_videos` (с сохранением исходных
+        ``1080p`` записей при недоступности манифестов).
+
         Args:
             source: Объект :class:`~anicli_api2.models.Source` или прямая ссылка на ``aniboom.one/embed/...``.
 
         Returns:
-            Список объектов :class:`~anicli_api2.models.Video` с качеством ``1080`` и заголовками :attr:`VIDEO_HEADERS`.
+            Список объектов :class:`~anicli_api2.models.Video` с заголовками :attr:`VIDEO_HEADERS`.
 
         Raises:
             APIExtractorError: При ошибке HTTP 404/403, сбое парсинга ``#video[data-parameters]``
@@ -114,37 +119,37 @@ class Aniboom(VideoExtractor):
         dash_src = _extract_stream_src(data_params.get("dash"), dash_fallback)
         hls_src = _extract_stream_src(data_params.get("hls"), hls_fallback)
 
+        videos: list[Video[dict[str, Any]]] = []
         if dash_src.endswith(".m3u8"):
-            return [
+            videos.append(
                 Video(
                     format="m3u8",
                     quality=1080,
                     url=hls_src or dash_src,
                     headers=dict(self.VIDEO_HEADERS),
                 )
-            ]
-
-        videos: list[Video[dict[str, Any]]] = []
-        if dash_src:
-            videos.append(
-                Video(
-                    format="mpd",
-                    quality=1080,
-                    url=dash_src,
-                    headers=dict(self.VIDEO_HEADERS),
-                )
             )
-        if hls_src:
-            videos.append(
-                Video(
-                    format="m3u8",
-                    quality=1080,
-                    url=hls_src,
-                    headers=dict(self.VIDEO_HEADERS),
+        else:
+            if dash_src:
+                videos.append(
+                    Video(
+                        format="mpd",
+                        quality=1080,
+                        url=dash_src,
+                        headers=dict(self.VIDEO_HEADERS),
+                    )
                 )
-            )
+            if hls_src:
+                videos.append(
+                    Video(
+                        format="m3u8",
+                        quality=1080,
+                        url=hls_src,
+                        headers=dict(self.VIDEO_HEADERS),
+                    )
+                )
 
         if not videos:
             raise APIExtractorError(f"[Aniboom] No playable video streams found for {source_url}")
 
-        return videos
+        return await expand_videos(videos, self.client)

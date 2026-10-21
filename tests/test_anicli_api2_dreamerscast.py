@@ -328,7 +328,7 @@ async def test_full_pipeline_from_catalog_item_and_direct_url() -> None:
         assert source.url is None
         assert source.id == "ep1"
 
-        # 5. get_videos
+        # 5. get_videos (unmocked manifest URLs fall back to 1080p master Video entries)
         videos = await provider.get_videos(source)
         assert len(videos) == 2
         assert all(isinstance(v, Video) for v in videos)
@@ -342,6 +342,76 @@ async def test_full_pipeline_from_catalog_item_and_direct_url() -> None:
             quality=1080,
             url="https://play.dreamerscast.com/dash/554/1/manifest.mpd",
         )
+
+
+async def test_get_videos_expands_hls_and_dash_master_manifests() -> None:
+    hls_master = """#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud-main",NAME="DreamersCast",DEFAULT=YES,URI="audio/rus.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=854x480,AUDIO="aud-main"
+480p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2200000,RESOLUTION=1280x720,AUDIO="aud-main"
+720p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="aud-main"
+1080p/index.m3u8
+"""
+    dash_mpd = """<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+  <Period id="0">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <SegmentTemplate media="seg-$RepresentationID$-$Number$.m4s" initialization="init-$RepresentationID$.m4s" />
+      <Representation id="v480" width="854" height="480" bandwidth="850000" codecs="avc1.4d401f" />
+      <Representation id="v720" width="1280" height="720" bandwidth="2000000" codecs="avc1.4d401f" />
+      <Representation id="v1080" width="1920" height="1080" bandwidth="4100000" codecs="avc1.640028" />
+    </AdaptationSet>
+  </Period>
+</MPD>
+"""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/hls/554/1/master.m3u8":
+            return httpx2.Response(200, text=hls_master)
+        if request.url.path == "/dash/554/1/manifest.mpd":
+            return httpx2.Response(200, text=dash_mpd)
+        return httpx2.Response(404)
+
+    source = Source(
+        title="DreamersCast",
+        url=None,
+        id="ep1",
+        extra={
+            "file": (
+                "https://play.dreamerscast.com/dash/554/1/manifest.mpd "
+                "or https://play.dreamerscast.com/hls/554/1/master.m3u8"
+            )
+        },
+    )
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    async with DreamersCast(client=client) as provider:
+        videos = await provider.get_videos(source)
+
+    assert len(videos) == 4
+    hls_videos = videos[:3]
+    dash_video = videos[3]
+
+    assert [v.quality for v in hls_videos] == [480, 720, 1080]
+    assert [v.url for v in hls_videos] == [
+        "https://play.dreamerscast.com/hls/554/1/480p/index.m3u8",
+        "https://play.dreamerscast.com/hls/554/1/720p/index.m3u8",
+        "https://play.dreamerscast.com/hls/554/1/1080p/index.m3u8",
+    ]
+    assert all(v.format == "m3u8" for v in hls_videos)
+    assert all(
+        v.audio_url == "https://play.dreamerscast.com/hls/554/1/audio/rus.m3u8"
+        for v in hls_videos
+    )
+
+    assert dash_video.format == "mpd"
+    assert dash_video.quality == 1080
+    assert dash_video.url == "https://play.dreamerscast.com/dash/554/1/manifest.mpd"
+    assert dash_video.audio_url is None
+    assert [r["height"] for r in dash_video.extra["representations"]] == [480, 720, 1080]
 
 
 async def test_error_handling_in_get_anime_episodes_and_videos() -> None:
