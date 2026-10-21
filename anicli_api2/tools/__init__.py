@@ -9,7 +9,7 @@
 2. **Генерация M3U-плейлистов** (:mod:`anicli_api2.tools.m3u`):
    :func:`generate_m3u`, :func:`generate_m3u_from_videos`.
 3. **Разбор и обогащение манифестов HLS/DASH** (:mod:`anicli_api2.tools.manifest`):
-   :func:`parse_m3u8_attributes`, :func:`parse_hls_master`, :func:`parse_dash_mpd`,
+   :func:`parse_hls_master`, :func:`parse_dash_mpd`,
    :func:`expand_video`, :func:`expand_videos`.
 4. **Реверс-проксирование HLS, DASH и бинарных потоков** (:mod:`anicli_api2.tools.reverse_proxy`):
    :data:`DEFAULT_CHUNK_SIZE`, :class:`ProxyResponse`, :data:`StreamMode`,
@@ -26,7 +26,6 @@ from .manifest import (
     expand_videos,
     parse_dash_mpd,
     parse_hls_master,
-    parse_m3u8_attributes,
 )
 from .playlist import (
     PlaylistItem,
@@ -68,7 +67,6 @@ __all__ = [
     "iter_playlist",
     "parse_dash_mpd",
     "parse_hls_master",
-    "parse_m3u8_attributes",
     "resolve_stream_mode",
     "reverse_stream_binary",
     "reverse_stream_dash",

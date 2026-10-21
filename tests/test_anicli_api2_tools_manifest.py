@@ -11,8 +11,8 @@ from anicli_api2.tools import (
     expand_videos,
     parse_dash_mpd,
     parse_hls_master,
-    parse_m3u8_attributes,
 )
+from anicli_api2.tools.manifest import parse_m3u8_attributes
 
 
 # ---------- parse_m3u8_attributes ----------
@@ -272,7 +272,54 @@ def test_parse_dash_mpd_segment_template_emits_single_video_with_representations
     assert reps[2]["bandwidth"] == 4500000
     assert reps[2]["codecs"] == "avc1.640028"
     assert reps[2]["fps"] == pytest.approx(24000 / 1001)
-    assert len(video.extra["audio_tracks"]) == 1
+    assert "audio_tracks" not in video.extra
+
+
+def test_parse_dash_mpd_resolves_root_relative_parent_and_absolute_base_urls() -> None:
+    mpd_xml = """<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+  <BaseURL>https://edge.cdn.example.test/root/sub/</BaseURL>
+  <Period id="p0">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <BaseURL>video/</BaseURL>
+      <Representation id="v1080" width="1920" height="1080" bandwidth="4000000">
+        <BaseURL>/stream/1080.mp4</BaseURL>
+      </Representation>
+      <Representation id="v720" width="1280" height="720" bandwidth="2500000">
+        <BaseURL>../shared/720.mp4</BaseURL>
+      </Representation>
+      <Representation id="v480" width="854" height="480" bandwidth="1200000">
+        <BaseURL>https://mirror.cdn.example.test/direct/480.mp4</BaseURL>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>"""
+
+    videos = parse_dash_mpd(mpd_xml, "https://origin.example.test/dash/manifest.mpd")
+    assert [v.quality for v in videos] == [480, 720, 1080]
+    assert videos[0].url == "https://mirror.cdn.example.test/direct/480.mp4"
+    assert videos[1].url == "https://edge.cdn.example.test/root/sub/shared/720.mp4"
+    assert videos[2].url == "https://edge.cdn.example.test/stream/1080.mp4"
+
+
+def test_parse_dash_mpd_adaptation_set_folder_baseurl_without_rep_baseurl_is_not_direct() -> None:
+    mpd_xml = """<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+  <Period>
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <BaseURL>video/</BaseURL>
+      <Representation id="v720" width="1280" height="720" bandwidth="2000000" />
+      <Representation id="v1080" width="1920" height="1080" bandwidth="4000000" />
+    </AdaptationSet>
+  </Period>
+</MPD>"""
+
+    base_url = "https://cdn.example.test/dash/manifest.mpd"
+    videos = parse_dash_mpd(mpd_xml, base_url)
+    assert len(videos) == 1
+    assert videos[0].url == base_url
+    assert videos[0].quality == 1080
+    assert [r["height"] for r in videos[0].extra["representations"]] == [720, 1080]
 
 
 @pytest.mark.parametrize(
@@ -331,6 +378,7 @@ async def test_expand_video_resolves_relative_urls_against_post_redirect_url() -
         v.audio_url == "https://edge-9.cdn.example.test/anime/42/audio/rus.m3u8"
         for v in expanded
     )
+    assert all("audio_tracks" not in v.extra for v in expanded)
     assert all(v.extra["dub"] == "AniLibria" for v in expanded)
 
 
