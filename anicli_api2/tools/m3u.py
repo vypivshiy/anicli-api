@@ -49,6 +49,7 @@ def _format_entry(
     *,
     title: str,
     url: str,
+    audio_url: str | None = None,
     headers: Mapping[str, str],
     include_vlc_headers: bool,
 ) -> str:
@@ -56,6 +57,8 @@ def _format_entry(
     lines: list[str] = []
     if include_vlc_headers and headers:
         lines.extend(_format_vlc_headers(headers))
+    if audio_url:
+        lines.append(f"#EXTVLCOPT:input-slave={audio_url}")
     lines.append(f"#EXTINF:0,{title}")
     lines.append(url)
     return "\n".join(lines)
@@ -65,14 +68,21 @@ def generate_m3u(
     items: Sequence[PlaylistItem],
     *,
     rewrite_item_url: Callable[[PlaylistItem], str] | None = None,
+    rewrite_audio_url: Callable[[PlaylistItem], str] | None = None,
     include_vlc_headers: bool = False,
 ) -> str:
     """Формирует строку M3U-плейлиста (``#EXTM3U``) из последовательности :class:`PlaylistItem`.
 
+    При наличии раздельной аудиодорожки в ``item.video.audio_url`` автоматически добавляет
+    директиву ``#EXTVLCOPT:input-slave={audio_url}`` перед ``#EXTINF``.
+
     Args:
         items: Последовательность элементов плейлиста :class:`~anicli_api2.tools.playlist.PlaylistItem`.
-        rewrite_item_url: Опциональная функция для перезаписи URL каждого элемента
+        rewrite_item_url: Опциональная функция для перезаписи URL видеопотока каждого элемента
             (например, для маршрутизации потока через локальный реверс-прокси).
+            Принимает :class:`~anicli_api2.tools.playlist.PlaylistItem` и возвращает строку URL.
+        rewrite_audio_url: Опциональная функция для перезаписи URL внешней аудиодорожки
+            (вызывается только тогда, когда ``item.video.audio_url`` задан).
             Принимает :class:`~anicli_api2.tools.playlist.PlaylistItem` и возвращает строку URL.
         include_vlc_headers: Если ``True``, добавляет директивы ``#EXTVLCOPT:http-user-agent=...``
             и ``#EXTVLCOPT:http-referrer=...`` перед ``#EXTINF`` при наличии соответствующих
@@ -88,6 +98,11 @@ def generate_m3u(
         _format_entry(
             title=item.title,
             url=rewrite_item_url(item) if rewrite_item_url is not None else item.video.url,
+            audio_url=(
+                rewrite_audio_url(item)
+                if item.video.audio_url and rewrite_audio_url is not None
+                else item.video.audio_url
+            ),
             headers=item.video.headers,
             include_vlc_headers=include_vlc_headers,
         )
@@ -101,9 +116,13 @@ def generate_m3u_from_videos(
     titles: Sequence[str] | None = None,
     *,
     rewrite_video_url: Callable[[Video[Any]], str] | None = None,
+    rewrite_audio_url: Callable[[Video[Any]], str] | None = None,
     include_vlc_headers: bool = False,
 ) -> str:
     """Формирует строку M3U-плейлиста (``#EXTM3U``) напрямую из последовательности объектов :class:`Video`.
+
+    При наличии раздельной аудиодорожки в ``video.audio_url`` автоматически добавляет
+    директиву ``#EXTVLCOPT:input-slave={audio_url}`` перед ``#EXTINF``.
 
     Args:
         videos: Последовательность объектов :class:`~anicli_api2.models.Video`.
@@ -111,6 +130,9 @@ def generate_m3u_from_videos(
             Если равна ``None``, используются заголовки по умолчанию ``"Episode {i + 1}"``.
         rewrite_video_url: Опциональная функция для перезаписи URL каждого объекта
             :class:`~anicli_api2.models.Video`.
+        rewrite_audio_url: Опциональная функция для перезаписи URL внешней аудиодорожки
+            каждого объекта :class:`~anicli_api2.models.Video` (вызывается только тогда,
+            когда ``video.audio_url`` задан).
         include_vlc_headers: Если ``True``, добавляет директивы ``#EXTVLCOPT:http-user-agent=...``
             и ``#EXTVLCOPT:http-referrer=...`` перед ``#EXTINF`` при наличии соответствующих
             заголовков в ``video.headers``.
@@ -137,6 +159,11 @@ def generate_m3u_from_videos(
         _format_entry(
             title=title,
             url=rewrite_video_url(video) if rewrite_video_url is not None else video.url,
+            audio_url=(
+                rewrite_audio_url(video)
+                if video.audio_url and rewrite_audio_url is not None
+                else video.audio_url
+            ),
             headers=video.headers,
             include_vlc_headers=include_vlc_headers,
         )

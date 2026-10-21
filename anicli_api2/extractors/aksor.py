@@ -68,7 +68,9 @@ class Aksor(VideoExtractor):
         for quality_key, video_url in value["qualities"].items():
             if not video_url or not isinstance(video_url, str):
                 continue
-            quality = self._QUALITY_KEYS.get(quality_key, 0)
+            quality = self._QUALITY_KEYS.get(quality_key)
+            if quality is None:
+                continue
             ext = video_url.split("?", 1)[0].rsplit(".", 1)[-1]
             videos.append(
                 Video(

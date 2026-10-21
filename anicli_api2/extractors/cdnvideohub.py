@@ -113,7 +113,9 @@ class CdnVideoHub(VideoExtractor):
         for k, video in sources.items():
             if not video:
                 continue
-            quality = self._RESOLUTION_MAPPING.get(k, 0)
+            quality = self._RESOLUTION_MAPPING.get(k)
+            if quality is None:
+                continue
             videos.append(
                 Video(
                     url=video,
