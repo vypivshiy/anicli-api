@@ -114,6 +114,7 @@ CVH_VIDEO_SOURCES_JSON: dict[str, Any] = {
         "mpegLowUrl": "",
         "mpegLowestUrl": "",
         "mpegTinyUrl": "",
+        "mpegUnknownUrl": "https://cdn.example.test/mp4/unknown.mp4",
     },
 }
 
@@ -537,6 +538,7 @@ async def test_aksor_extract_maps_qualities_and_forwards_headers_and_cookies() -
             "q480": "https://cdn.aksor.tv/v/480.mp4",
             "q1080": "https://cdn.aksor.tv/v/1080.mp4",
             "q2k": "https://cdn.aksor.tv/v/2k.m3u8",
+            "q_unknown": "https://cdn.aksor.tv/v/unknown.mp4",
         }
     )
 
@@ -562,6 +564,7 @@ async def test_aksor_extract_maps_qualities_and_forwards_headers_and_cookies() -
 
     by_quality = {v.quality: v for v in videos}
     assert set(by_quality) == {480, 1080, 2048}
+    assert 0 not in by_quality
     assert by_quality[480].format == "mp4"
     assert by_quality[1080].format == "mp4"
     assert by_quality[2048].format == "m3u8"

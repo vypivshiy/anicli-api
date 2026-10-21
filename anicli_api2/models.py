@@ -172,13 +172,15 @@ class Video(Generic[TExtra]):
     Attributes:
         url: Прямая HTTP/HTTPS ссылка на видеофайл или манифест потока.
         quality: Разрешение видео по короткой стороне в пикселях
-            (например, ``360``, ``480``, ``720``, ``1080``, ``2048``, ``4096``;
-            ``0`` — только аудиопоток).
+            (например, ``360``, ``480``, ``720``, ``1080``, ``2048``, ``4096``).
         format: Формат контейнера или протокола потоковой передачи
-            (например, ``'m3u8'``, ``'mpd'``, ``'mp4'``, ``'webm'``, ``'audio'``).
+            (например, ``'m3u8'``, ``'mpd'``, ``'mp4'``, ``'webm'``).
         headers: HTTP-заголовки (``Referer``, ``Origin``, ``User-Agent``,
             ``Accept-Language``), которые медиаплеер обязан передавать при запросе
             видеопотока во избежание ошибки HTTP 403 или ограничения скорости.
+        audio_url: Прямая HTTP/HTTPS ссылка на внешнюю (раздельную) аудиодорожку
+            для демультиплексированных HLS/DASH потоков или ``None``, если звук
+            уже встроен в видеопоток.
         extra: Дополнительные метаданные потока (субтитры, таймкоды опенинга/эндинга и т.д.).
     """
 
@@ -186,6 +188,7 @@ class Video(Generic[TExtra]):
     quality: int
     format: str
     headers: dict[str, str] = field(default_factory=dict)
+    audio_url: MaybeUrl = None
     extra: TExtra = field(default_factory=lambda: cast(Any, {}))
 
     @property
@@ -194,8 +197,7 @@ class Video(Generic[TExtra]):
         return self.format
 
     def __str__(self) -> str:
-        quality_str = f"{self.quality}p" if self.quality > 0 else "audio"
-        return f"[{quality_str}] ({self.format}) {self.url}"
+        return f"[{self.quality}p] ({self.format}) {self.url}"
 
 
 AnimeTarget: TypeAlias = SearchItem[TExtra] | OngoingItem[TExtra] | HttpUrl

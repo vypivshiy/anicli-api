@@ -38,6 +38,7 @@ def _make_item(
     ordinal: int,
     url: str,
     *,
+    audio_url: str | None = None,
     headers: dict[str, str] | None = None,
     anime_title: str = "Serial Experiments Lain",
     ep_title: str | None = None,
@@ -47,7 +48,13 @@ def _make_item(
     anime = Anime(id="lain", title=anime_title)
     episode = Episode(ordinal=ordinal, title=ep_title or f"Layer {ordinal:02d}")
     source = Source(title=source_title, url=f"https://aniboom.one/embed/{ordinal}")
-    video = Video(url=url, quality=quality, format="m3u8", headers=headers or {})
+    video = Video(
+        url=url,
+        quality=quality,
+        format="m3u8",
+        headers=headers or {},
+        audio_url=audio_url,
+    )
     return PlaylistItem(
         anime=anime,
         episode=episode,
@@ -55,6 +62,27 @@ def _make_item(
         video=video,
         title=default_title_formatter(anime, episode, source, video),
     )
+
+
+# ---------- Video.audio_url and Video.__str__ ----------
+
+
+def test_video_audio_url_and_str_formatting() -> None:
+    default_video = Video(url="https://cdn.example.test/1080.m3u8", quality=1080, format="m3u8")
+    assert default_video.audio_url is None
+    assert str(default_video) == "[1080p] (m3u8) https://cdn.example.test/1080.m3u8"
+
+    demuxed_video = Video(
+        url="https://cdn.example.test/video_1080.m3u8",
+        quality=1080,
+        format="m3u8",
+        audio_url="https://cdn.example.test/audio_rus.m3u8",
+    )
+    assert demuxed_video.audio_url == "https://cdn.example.test/audio_rus.m3u8"
+    assert str(demuxed_video) == "[1080p] (m3u8) https://cdn.example.test/video_1080.m3u8"
+
+    zero_quality_video = Video(url="https://cdn.example.test/raw.mp4", quality=0, format="mp4")
+    assert str(zero_quality_video) == "[0p] (mp4) https://cdn.example.test/raw.mp4"
 
 
 # ---------- Public exports in anicli_api2.tools ----------
@@ -180,6 +208,52 @@ def test_generate_m3u_emits_vlc_headers_when_enabled() -> None:
     )
 
 
+def test_generate_m3u_emits_input_slave_and_supports_rewrite_audio_url() -> None:
+    items = [
+        _make_item(
+            1,
+            "https://cdn.example.test/ep1_video.m3u8",
+            audio_url="https://cdn.example.test/ep1_audio.m3u8",
+            headers={"Referer": "https://aniboom.one/"},
+        ),
+        _make_item(
+            2,
+            "https://cdn.example.test/ep2_muxed.m3u8",
+            audio_url=None,
+            headers={"Referer": "https://aniboom.one/"},
+        ),
+    ]
+
+    # Without VLC HTTP headers, input-slave must still be emitted for demuxed streams
+    without_vlc_headers = generate_m3u(items, include_vlc_headers=False)
+    assert without_vlc_headers == (
+        "#EXTM3U\n\n"
+        "#EXTVLCOPT:input-slave=https://cdn.example.test/ep1_audio.m3u8\n"
+        "#EXTINF:0,Serial Experiments Lain - 1 Layer 01\n"
+        "https://cdn.example.test/ep1_video.m3u8\n\n"
+        "#EXTINF:0,Serial Experiments Lain - 2 Layer 02\n"
+        "https://cdn.example.test/ep2_muxed.m3u8"
+    )
+
+    # With VLC HTTP headers and rewrite_audio_url callback
+    with_vlc_and_rewrite = generate_m3u(
+        items,
+        rewrite_item_url=lambda item: f"http://127.0.0.1:8000/v/{item.episode.ordinal}.m3u8",
+        rewrite_audio_url=lambda item: f"http://127.0.0.1:8000/a/{item.episode.ordinal}.m3u8",
+        include_vlc_headers=True,
+    )
+    assert with_vlc_and_rewrite == (
+        "#EXTM3U\n\n"
+        "#EXTVLCOPT:http-referrer=https://aniboom.one/\n"
+        "#EXTVLCOPT:input-slave=http://127.0.0.1:8000/a/1.m3u8\n"
+        "#EXTINF:0,Serial Experiments Lain - 1 Layer 01\n"
+        "http://127.0.0.1:8000/v/1.m3u8\n\n"
+        "#EXTVLCOPT:http-referrer=https://aniboom.one/\n"
+        "#EXTINF:0,Serial Experiments Lain - 2 Layer 02\n"
+        "http://127.0.0.1:8000/v/2.m3u8"
+    )
+
+
 # ---------- generate_m3u_from_videos ----------
 
 
@@ -252,6 +326,48 @@ def test_generate_m3u_from_videos_rewrite_and_case_insensitive_vlc_headers() -> 
         "#EXTVLCOPT:http-referrer=https://sibnet.ru/\n"
         "#EXTINF:0,Second\n"
         "https://proxy.local/video?src=https%3A%2F%2Fcdn.example.test%2F2.m3u8&q=720"
+    )
+
+
+def test_generate_m3u_from_videos_emits_input_slave_and_supports_rewrite_audio_url() -> None:
+    v1 = Video(
+        url="https://cdn.example.test/1_video.m3u8",
+        quality=1080,
+        format="m3u8",
+        headers={"Referer": "https://dreamerscast.com/"},
+        audio_url="https://cdn.example.test/1_audio.m3u8",
+    )
+    v2 = Video(
+        url="https://cdn.example.test/2_muxed.mp4",
+        quality=720,
+        format="mp4",
+    )
+
+    plain = generate_m3u_from_videos([v1, v2], ["Ep 1", "Ep 2"])
+    assert plain == (
+        "#EXTM3U\n\n"
+        "#EXTVLCOPT:input-slave=https://cdn.example.test/1_audio.m3u8\n"
+        "#EXTINF:0,Ep 1\n"
+        "https://cdn.example.test/1_video.m3u8\n\n"
+        "#EXTINF:0,Ep 2\n"
+        "https://cdn.example.test/2_muxed.mp4"
+    )
+
+    rewritten = generate_m3u_from_videos(
+        [v1, v2],
+        ["Ep 1", "Ep 2"],
+        rewrite_video_url=lambda v: f"https://proxy.local/v?u={quote(v.url, safe='')}",
+        rewrite_audio_url=lambda v: f"https://proxy.local/a?u={quote(v.audio_url or '', safe='')}",
+        include_vlc_headers=True,
+    )
+    assert rewritten == (
+        "#EXTM3U\n\n"
+        "#EXTVLCOPT:http-referrer=https://dreamerscast.com/\n"
+        "#EXTVLCOPT:input-slave=https://proxy.local/a?u=https%3A%2F%2Fcdn.example.test%2F1_audio.m3u8\n"
+        "#EXTINF:0,Ep 1\n"
+        "https://proxy.local/v?u=https%3A%2F%2Fcdn.example.test%2F1_video.m3u8\n\n"
+        "#EXTINF:0,Ep 2\n"
+        "https://proxy.local/v?u=https%3A%2F%2Fcdn.example.test%2F2_muxed.mp4"
     )
 
 
