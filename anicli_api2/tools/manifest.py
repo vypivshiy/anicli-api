@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal, TypedDict
 from urllib.parse import urljoin
 
 from httpx2 import AsyncClient
@@ -22,6 +22,9 @@ from anicli_api2.models import HttpUrl, Video
 from .reverse_proxy import resolve_stream_mode
 
 __all__ = [
+    "AudioTrackInfo",
+    "DashRepresentationInfo",
+    "ManifestExtra",
     "expand_video",
     "expand_videos",
     "parse_dash_mpd",
@@ -31,7 +34,6 @@ __all__ = [
 
 _M3U8_ATTR_RE = re.compile(r'(?P<key>[A-Z0-9-]+)=(?P<val>"[^"]+"|[^",]+)(?:,|$)')
 _RESOLUTION_RE = re.compile(r"(?P<width>\d+)[xX](?P<height>\d+)")
-_HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 _AUDIO_CODEC_PREFIXES: tuple[str, ...] = (
     "mp4a",
@@ -58,6 +60,70 @@ _VIDEO_CODEC_PREFIXES: tuple[str, ...] = (
     "mp4v",
     "dvh",
 )
+
+
+class AudioTrackInfo(TypedDict, total=False):
+    """Метаданные внешней аудиодорожки из манифеста HLS или MPEG-DASH."""
+
+    url: str
+    # HLS (#EXT-X-MEDIA:TYPE=AUDIO)
+    group_id: str
+    name: str
+    language: str | None
+    default: bool
+    autoselect: bool
+    channels: str | None
+    # DASH (<AdaptationSet contentType="audio"> / <Representation>)
+    id: str
+    bandwidth: int
+    asr: int
+    codecs: str | None
+    lang: str | None
+
+
+class DashRepresentationInfo(TypedDict):
+    """Метаданные видео-представления ``<Representation>`` в манифесте MPEG-DASH."""
+
+    id: str
+    width: int | None
+    height: int
+    bandwidth: int | None
+    fps: float | None
+    codecs: str | None
+
+
+class ManifestExtra(TypedDict, total=False):
+    """Словарь дополнительных метаданных видеопотока, извлечённых из манифеста."""
+
+    width: int
+    height: int
+    bandwidth: int
+    fps: float
+    codecs: str
+    representation_id: str
+    audio_tracks: list[AudioTrackInfo]
+    representations: list[DashRepresentationInfo]
+
+
+class _DashVideoRep(TypedDict):
+    id: str
+    url: str
+    width: int | None
+    height: int
+    bandwidth: int | None
+    fps: float | None
+    codecs: str | None
+    is_direct: bool
+
+
+class _DashAudioRep(TypedDict):
+    id: str
+    url: str
+    bandwidth: int
+    asr: int
+    codecs: str | None
+    lang: str | None
+    is_direct: bool
 
 
 def parse_m3u8_attributes(attrib: str) -> dict[str, str]:
@@ -91,6 +157,36 @@ def _is_audio_only_codecs(codecs_str: str | None) -> bool:
     if has_video:
         return False
     return all(p == "none" or p.startswith(_AUDIO_CODEC_PREFIXES) for p in parts)
+
+
+def _build_video_extra(
+    base_extra: Mapping[str, Any] | None,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    bandwidth: int | None = None,
+    fps: float | None = None,
+    codecs: str | None = None,
+    representation_id: str | None = None,
+    audio_tracks: Sequence[AudioTrackInfo] = (),
+) -> dict[str, Any]:
+    """Сформировать словарь ``extra`` с метаданными видеопотока из манифеста."""
+    extra: dict[str, Any] = dict(base_extra) if base_extra else {}
+    if representation_id:
+        extra["representation_id"] = representation_id
+    if width is not None:
+        extra["width"] = width
+    if height is not None:
+        extra["height"] = height
+    if bandwidth is not None:
+        extra["bandwidth"] = bandwidth
+    if fps is not None:
+        extra["fps"] = fps
+    if codecs is not None:
+        extra["codecs"] = codecs
+    if len(audio_tracks) > 1:
+        extra["audio_tracks"] = [dict(t) for t in audio_tracks]
+    return extra
 
 
 def parse_hls_master(
@@ -135,7 +231,7 @@ def parse_hls_master(
     lines = [line.strip() for line in manifest_text.splitlines()]
 
     # Pass 1: Collect #EXT-X-MEDIA:TYPE=AUDIO renditions with URI
-    audio_groups: dict[str, list[dict[str, Any]]] = {}
+    audio_groups: dict[str, list[AudioTrackInfo]] = {}
     for line in lines:
         if not line.startswith("#EXT-X-MEDIA:"):
             continue
@@ -147,7 +243,7 @@ def parse_hls_master(
         if not group_id or not uri:
             continue
 
-        track_info: dict[str, Any] = {
+        track_info: AudioTrackInfo = {
             "group_id": group_id,
             "name": attrs.get("NAME", ""),
             "language": attrs.get("LANGUAGE"),
@@ -159,7 +255,7 @@ def parse_hls_master(
         audio_groups.setdefault(group_id, []).append(track_info)
 
     for tracks in audio_groups.values():
-        tracks.sort(key=lambda t: (not t["default"], not t["autoselect"]))
+        tracks.sort(key=lambda t: (not t.get("default", False), not t.get("autoselect", False)))
 
     # Pass 2: Collect #EXT-X-STREAM-INF video variants
     videos: list[Video[dict[str, Any]]] = []
@@ -196,31 +292,17 @@ def parse_hls_master(
         variant_url = urljoin(base_url, line)
         audio_group_id = stream_inf.get("AUDIO")
         group_tracks = audio_groups.get(audio_group_id, []) if audio_group_id else []
-        audio_url: str | None = group_tracks[0]["url"] if group_tracks else None
+        audio_url: str | None = group_tracks[0].get("url") if group_tracks else None
 
-        extra: dict[str, Any] = dict(base_extra) if base_extra else {}
-        extra["width"] = width
-        extra["height"] = height
-
-        bw_str = stream_inf.get("AVERAGE-BANDWIDTH") or stream_inf.get("BANDWIDTH")
-        if bw_str is not None:
-            try:
-                extra["bandwidth"] = int(bw_str)
-            except ValueError:
-                pass
-
-        fps_str = stream_inf.get("FRAME-RATE")
-        if fps_str is not None:
-            try:
-                extra["fps"] = float(fps_str)
-            except ValueError:
-                pass
-
-        if codecs_str is not None:
-            extra["codecs"] = codecs_str
-
-        if group_tracks:
-            extra["audio_tracks"] = [dict(t) for t in group_tracks]
+        extra = _build_video_extra(
+            base_extra,
+            width=width,
+            height=height,
+            bandwidth=_parse_int(stream_inf.get("AVERAGE-BANDWIDTH") or stream_inf.get("BANDWIDTH")),
+            fps=_parse_frame_rate(stream_inf.get("FRAME-RATE")),
+            codecs=codecs_str,
+            audio_tracks=group_tracks,
+        )
 
         videos.append(
             Video(
@@ -276,28 +358,16 @@ def _resolve_dash_base_url(
     elements: Sequence[etree._Element],
     mpd_base_url: str,
 ) -> str:
-    """Разрешить иерархию ``<BaseURL>`` изнутри наружу (``Representation -> AdaptationSet -> Period -> MPD``)."""
-    rel_url = ""
+    """Разрешить иерархию ``<BaseURL>`` сверху вниз (``MPD -> Period -> AdaptationSet -> Representation``)."""
+    current_url = mpd_base_url
     for el in elements:
         base_el = next(
             (c for c in el if _local_name(c) == "BaseURL" and c.text and c.text.strip()),
             None,
         )
         if base_el is not None and base_el.text:
-            text = base_el.text.strip()
-            if not rel_url:
-                rel_url = text
-            elif text.endswith("/"):
-                rel_url = text + rel_url
-            else:
-                rel_url = urljoin(text, rel_url)
-
-            if _HTTP_URL_RE.match(rel_url):
-                return rel_url
-
-    if not rel_url:
-        return mpd_base_url
-    return urljoin(mpd_base_url, rel_url)
+            current_url = urljoin(current_url, base_el.text.strip())
+    return current_url
 
 
 def _has_segment_template_or_list(elements: Sequence[etree._Element]) -> bool:
@@ -329,11 +399,13 @@ def _merge_dash_attribs(*elements: etree._Element) -> dict[str, str]:
     return merged
 
 
-def _classify_dash_content_type(attrs: Mapping[str, str]) -> str:
-    """Определить тип содержимого (``'video'``, ``'audio'`` или ``''``) по атрибутам DASH."""
+def _classify_dash_content_type(attrs: Mapping[str, str]) -> Literal["video", "audio"] | None:
+    """Определить тип содержимого (``'video'``, ``'audio'`` или ``None``) по атрибутам DASH."""
     content_type = attrs.get("contentType", "").strip().lower()
-    if content_type in ("video", "audio"):
-        return content_type
+    if content_type == "video":
+        return "video"
+    if content_type == "audio":
+        return "audio"
 
     mime_type = attrs.get("mimeType", "").strip().lower()
     if mime_type.startswith("video/"):
@@ -353,7 +425,7 @@ def _classify_dash_content_type(attrs: Mapping[str, str]) -> str:
         if codecs.startswith(_AUDIO_CODEC_PREFIXES):
             return "audio"
 
-    return ""
+    return None
 
 
 def parse_dash_mpd(
@@ -398,8 +470,8 @@ def parse_dash_mpd(
     if _local_name(root).upper() != "MPD":
         return []
 
-    video_reps: list[dict[str, Any]] = []
-    audio_reps: list[dict[str, Any]] = []
+    video_reps: list[_DashVideoRep] = []
+    audio_reps: list[_DashAudioRep] = []
 
     for period in root:
         if _local_name(period) != "Period":
@@ -413,20 +485,19 @@ def parse_dash_mpd(
 
                 attrs = _merge_dash_attribs(period, adaptation_set, representation)
                 content_type = _classify_dash_content_type(attrs)
-                if content_type not in ("video", "audio"):
+                if content_type is None:
                     continue
 
-                hierarchy = (representation, adaptation_set, period, root)
+                hierarchy = (root, period, adaptation_set, representation)
                 rep_url = _resolve_dash_base_url(hierarchy, base_url)
                 has_segments = _has_segment_template_or_list((representation, adaptation_set, period))
-                has_own_base = _has_base_url((representation, adaptation_set))
-                is_direct = has_own_base and not has_segments
 
                 rep_id = attrs.get("id", "")
                 bandwidth = _parse_int(attrs.get("bandwidth"))
                 codecs = attrs.get("codecs", "").strip() or None
 
                 if content_type == "audio":
+                    is_direct = _has_base_url((representation, adaptation_set)) and not has_segments
                     asr = _parse_int(attrs.get("audioSamplingRate"))
                     audio_reps.append(
                         {
@@ -443,6 +514,7 @@ def parse_dash_mpd(
                     height = _parse_int(attrs.get("height"))
                     if height is None or height <= 0:
                         continue
+                    is_direct = _has_base_url((representation,)) and not has_segments
                     width = _parse_int(attrs.get("width"))
                     fps = _parse_frame_rate(attrs.get("frameRate"))
                     video_reps.append(
@@ -461,11 +533,19 @@ def parse_dash_mpd(
     if not video_reps:
         return []
 
-    best_audio: dict[str, Any] | None = (
+    best_audio: _DashAudioRep | None = (
         max(audio_reps, key=lambda r: (r["bandwidth"], r["asr"])) if audio_reps else None
     )
-    clean_audio_tracks: list[dict[str, Any]] = [
-        {k: v for k, v in a.items() if k != "is_direct"} for a in audio_reps
+    clean_audio_tracks: list[AudioTrackInfo] = [
+        {
+            "id": a["id"],
+            "url": a["url"],
+            "bandwidth": a["bandwidth"],
+            "asr": a["asr"],
+            "codecs": a["codecs"],
+            "lang": a["lang"],
+        }
+        for a in audio_reps
     ]
 
     direct_video_reps = [r for r in video_reps if r["is_direct"]]
@@ -475,20 +555,16 @@ def parse_dash_mpd(
         )
         videos: list[Video[dict[str, Any]]] = []
         for v_rep in direct_video_reps:
-            extra: dict[str, Any] = dict(base_extra) if base_extra else {}
-            if v_rep["id"]:
-                extra["representation_id"] = v_rep["id"]
-            if v_rep["width"] is not None:
-                extra["width"] = v_rep["width"]
-            extra["height"] = v_rep["height"]
-            if v_rep["bandwidth"] is not None:
-                extra["bandwidth"] = v_rep["bandwidth"]
-            if v_rep["fps"] is not None:
-                extra["fps"] = v_rep["fps"]
-            if v_rep["codecs"] is not None:
-                extra["codecs"] = v_rep["codecs"]
-            if clean_audio_tracks:
-                extra["audio_tracks"] = [dict(t) for t in clean_audio_tracks]
+            extra = _build_video_extra(
+                base_extra,
+                width=v_rep["width"],
+                height=v_rep["height"],
+                bandwidth=v_rep["bandwidth"],
+                fps=v_rep["fps"],
+                codecs=v_rep["codecs"],
+                representation_id=v_rep["id"],
+                audio_tracks=clean_audio_tracks,
+            )
 
             videos.append(
                 Video(
@@ -506,7 +582,7 @@ def parse_dash_mpd(
     # SegmentTemplate / SegmentList chunked MPD -> emit a single enriched Video
     video_reps.sort(key=lambda r: (r["height"], r["bandwidth"] or 0))
     max_quality = max(r["height"] for r in video_reps)
-    representations_meta: list[dict[str, Any]] = [
+    representations_meta: list[DashRepresentationInfo] = [
         {
             "id": r["id"],
             "width": r["width"],
@@ -520,8 +596,8 @@ def parse_dash_mpd(
 
     summary_extra: dict[str, Any] = dict(base_extra) if base_extra else {}
     summary_extra["representations"] = representations_meta
-    if clean_audio_tracks:
-        summary_extra["audio_tracks"] = clean_audio_tracks
+    if len(clean_audio_tracks) > 1:
+        summary_extra["audio_tracks"] = [dict(t) for t in clean_audio_tracks]
 
     return [
         Video(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, TypeVar
 
 from ..models import Video
 from .playlist import PlaylistItem
@@ -14,6 +14,7 @@ __all__ = [
 ]
 
 _M3U_HEADER = "#EXTM3U"
+_T = TypeVar("_T")
 
 
 def _format_vlc_headers(headers: Mapping[str, str]) -> list[str]:
@@ -47,16 +48,24 @@ def _format_vlc_headers(headers: Mapping[str, str]) -> list[str]:
 
 def _format_entry(
     *,
+    target: _T,
+    video: Video[Any],
     title: str,
-    url: str,
-    audio_url: str | None = None,
-    headers: Mapping[str, str],
-    include_vlc_headers: bool,
+    rewrite_url: Callable[[_T], str] | None = None,
+    rewrite_audio_url: Callable[[_T], str] | None = None,
+    include_vlc_headers: bool = False,
 ) -> str:
-    """Форматирует один элемент M3U-плейлиста."""
+    """Форматирует один элемент M3U-плейлиста с применением колбэков перезаписи URL."""
+    url = rewrite_url(target) if rewrite_url is not None else video.url
+    audio_url = (
+        rewrite_audio_url(target)
+        if video.audio_url and rewrite_audio_url is not None
+        else video.audio_url
+    )
+
     lines: list[str] = []
-    if include_vlc_headers and headers:
-        lines.extend(_format_vlc_headers(headers))
+    if include_vlc_headers and video.headers:
+        lines.extend(_format_vlc_headers(video.headers))
     if audio_url:
         lines.append(f"#EXTVLCOPT:input-slave={audio_url}")
     lines.append(f"#EXTINF:0,{title}")
@@ -96,14 +105,11 @@ def generate_m3u(
 
     blocks = [
         _format_entry(
+            target=item,
+            video=item.video,
             title=item.title,
-            url=rewrite_item_url(item) if rewrite_item_url is not None else item.video.url,
-            audio_url=(
-                rewrite_audio_url(item)
-                if item.video.audio_url and rewrite_audio_url is not None
-                else item.video.audio_url
-            ),
-            headers=item.video.headers,
+            rewrite_url=rewrite_item_url,
+            rewrite_audio_url=rewrite_audio_url,
             include_vlc_headers=include_vlc_headers,
         )
         for item in items
@@ -157,14 +163,11 @@ def generate_m3u_from_videos(
 
     blocks = [
         _format_entry(
+            target=video,
+            video=video,
             title=title,
-            url=rewrite_video_url(video) if rewrite_video_url is not None else video.url,
-            audio_url=(
-                rewrite_audio_url(video)
-                if video.audio_url and rewrite_audio_url is not None
-                else video.audio_url
-            ),
-            headers=video.headers,
+            rewrite_url=rewrite_video_url,
+            rewrite_audio_url=rewrite_audio_url,
             include_vlc_headers=include_vlc_headers,
         )
         for video, title in zip(videos, resolved_titles)

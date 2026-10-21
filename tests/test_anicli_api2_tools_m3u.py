@@ -107,7 +107,6 @@ def test_tools_package_exports_all_public_symbols() -> None:
         "iter_playlist",
         "parse_dash_mpd",
         "parse_hls_master",
-        "parse_m3u8_attributes",
         "resolve_stream_mode",
         "reverse_stream_binary",
         "reverse_stream_dash",
