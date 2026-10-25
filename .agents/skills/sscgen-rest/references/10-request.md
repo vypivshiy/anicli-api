@@ -201,8 +201,8 @@ Rust) и сохраняет точную типизацию `@error`-схемы.
 | Вариант | Когда | Поля |
 |---|---|---|
 | `Ok[T]` | HTTP 2xx | `is_ok=True`, `status`, `headers`, `value: T` |
-| `<Struct>Err<Status>` | объявленный `@error <status>` | `is_ok=False`, `status`, `headers`, `value: <Schema>Json` |
-| `UnknownErr` | статус вне списка `@error` | `is_ok=False`, `status`, `headers`, `value: Any` (raw JSON или None) |
+| `<Struct>Err<Status>[<Suffix>]` | объявленный `@error[:<suffix>] <status>` | `is_ok=False`, `status`, `headers`, `value: <Schema>Json` |
+| `UnknownErr` | статус вне списка `@error` (или все совпавшие правила не прошли проекцию) | `is_ok=False`, `status`, `headers`, `value: Any` (raw JSON или None) |
 | `TransportErr` | сеть/таймаут/DNS | `is_ok=False`, `status=0`, `headers={}`, `value=None`, `cause: str` |
 
 Все варианты имеют одинаковую структуру с полями `is_ok`/`status`/`headers`
@@ -253,21 +253,27 @@ IDE narrow'ит через literal-поля `isOk: true/false` и `status: 404`.
 ### Именование Err-подклассов
 
 ```
-<PascalStructName>Err<Status>[<FieldPascal>]
+<PascalStructName>Err<Status>[<SuffixPascal> | <LeafKey1Pascal>[<LeafKey2Pascal>]]
 ```
 
-- `@error 404 ApiError` в struct `DummyJsonApi` → `DummyJsonApiErr404`
-- `@error 200 ApiError error_code=#true` → `DummyJsonApiErr200ErrorCode`
+- **Без суффикса** (`@error <status> <Schema> ...`): берутся листовые (последние нечисловые) сегменты dot-путей из первых **не более чем 2** ключей (`required_keys` затем `conditions`):
+  - `@error 404 ApiError` в struct `DummyJsonApi` → `DummyJsonApiErr404`
+  - `@error 200 ApiError error_code=#true` → `DummyJsonApiErr200ErrorCode`
+  - `@error 404 ApiError "data.response.errors.0.detail"` → `DummyJsonApiErr404Detail`
+  - `@error 400 ApiError "a.b.first" "c.d.second" third="x"` → `DummyJsonApiErr400FirstSecond`
+- **Явный суффикс** (`@error:<suffix> <status> <Schema> ...`, где `<suffix>` соответствует `^[A-Za-z_][A-Za-z0-9_-]*$`, иначе `E002`): генерирует `<PascalStructName>Err<Status><PascalSuffix>` (в Rust `Err<Status><PascalSuffix>`):
+  - `@error:not-found 404 ResponseError error="Ничего не найдено"` в `AnimeVostAPI` → `AnimeVostAPIErr404NotFound`
+- **Коллизии имён (`E400`)**: если два `@error` в одном `(rest)struct` дают одинаковое имя варианта, линтер выдаёт `E400` с подсказкой указать `@error:<name>`.
 
-### Field-conditions
+### Field-conditions и безопасный fallthrough
 
-`@error` поддерживает два режима проверки тела ответа:
+`@error[:<suffix>]` поддерживает два режима проверки тела ответа:
 
-1. **Наличие ключа** (позиционные аргументы после SchemaName):
+1. **Наличие ключа / dot-пути** (позиционные аргументы после SchemaName):
 ```kdl
-@error 404 ApiError error detail
+@error 404 ApiError error "detail.code"
 ```
-Сработает при status=404 И `_body` содержит ключи `error` и `detail`.
+Сработает при status=404 И `_body` содержит ключ `error` и вложенный путь `detail.code` (поддерживается во всех 4 таргетах).
 
 2. **Равенство значения** (KDL-свойства):
 ```kdl
@@ -282,7 +288,9 @@ IDE narrow'ит через literal-поля `isOk: true/false` и `status: 404`.
 Сработает при status=404 И `'error' in _body` И `_body.detail == "msg"`.
 
 Один и тот же ключ нельзя указать одновременно как позиционный аргумент
-и как свойство — линтер выдаст ошибку.
+и как свойство — линтер выдаст ошибку (`E400`).
+
+**Безопасный рантайм-fallthrough**: правила проверяются в порядке объявления. Если статус и условия совпали, но тело ответа не является JSON-объектом/массивом или не проходит проекцию/десериализацию в `<SchemaName>`, матчер не выбрасывает исключение, а переходит к следующему правилу `@error` (и далее к `UnknownErr` / `Unknown` для не-2xx статусов).
 
 Пример corner case: API возвращает 200 для успеха и ошибки:
 ```kdl
@@ -302,36 +310,34 @@ json ActionResponse {
 }
 ```
 
-Генерируемый dispatch:
+Генерируемый список матчеров (`_ERR_MATCHERS` + `ssc_dispatch_err`):
 ```python
-@staticmethod
-def _dispatch_err(_status, _headers, _body):
-    if 200 <= _status < 300:
-        if isinstance(_body, dict):
-            if _status == 200 and _body.get('success') == False:
-                return ApiErr200Success(headers=_headers, value=_body)
-        return None
-    ...
+_ERR_MATCHERS: Tuple[ErrMatcher, ...] = (
+    ErrMatcher(
+        status=200,
+        check=lambda _b: _b.get('success') == False,
+        factory=lambda headers, value: ApiErr200Success(
+            headers=headers,
+            value=_project_action_response(value),
+        ),
+    ),
+)
 ```
+Если `value` не является `dict`/`list` или `_project_action_response(value)` выбрасывает `SscJsonError`, `ErrMatcher.match` перехватывает ошибку и возвращает `None`, переходя к следующему правилу в `_ERR_MATCHERS`.
 
-### Внутренняя структура модуля
+### Делегирование HTTP-запросов в рантайм (Runtime HTTP Delegation)
 
-Для устранения дублирования в REST-методах генерируются два приватных
-helper'а:
+Сгенерированные методы `@request` (`MethodRest` и `MethodFetch`) во всех четырёх таргетах состоят из сигнатуры, нормализованного через `cleandoc` докстринга и одного `return`-вызова рантайм-хелпера:
+- **Python**: `ssc_rest_call` / `ssc_rest_call_async`, `ssc_fetch` / `ssc_fetch_async` и `ssc_merge_kwargs`.
+- **JavaScript**: `sscRestCall` / `sscRestCallAxios`, `sscFetch` / `sscFetchAxios`, `sscPrepareReq` и `sscBuildParams`.
+- **Go**: `sscRestCallValue[T]`, `sscRestCallSlice[T]`, `sscRestCallVoid` и `sscFetchHTML` в `sscgen_runtime.go`.
+- **Rust**: `rt::rest_call`, `rt::rest_call_void` и `rt::fetch_html` в `sscgen_runtime.rs`.
 
-- **`_parse_response(resp)`** (на уровне модуля) — извлекает
-  `(status, headers, body)` из ответа HTTP-клиента. В JS-таргете две версии:
-  `_parseResponse` для `fetch` и `_parseResponseAxios` для axios (axios
-  заранее парсит JSON и возвращает `headers` объектом).
-- **`_dispatch_err(status, headers, body)`** (static-метод каждого
-  `(rest)struct`) — маршрутизация по объявленным `@error` в нужный
-  Err-подкласс плюс `UnknownErr` для нераспознанных статусов. Возвращает
-  `None` для 2xx (или типизированный Err при сработавшем field-discriminator).
-
-Это детали реализации. Подклассы генерируемых классов (Python) могут их
-переопределять — например, чтобы добавить нестандартную логику обработки
-ошибок — но напрямую модифицировать сгенерированный файл не следует: при
-перегенерации правки теряются.
+Рантайм-хелперы автоматически:
+1. Отфильтровывают `None` / `null` / `undefined` значения опциональных плейсхолдеров (`?`) из `params`, `headers` и `cookies`.
+2. Сохраняют `None` / `null` внутри JSON-тела запроса (`"key": null`).
+3. Выполняют поверхностное слияние (`shallow merge`) пользовательских `**kwargs` / `opts` / `sscReqOpt` поверх словарей `headers`, `params`, `cookies` из схемы.
+4. Извлекают `response-path` / `response-join` и проецируют ответ через функцию-проектор схемы (`_project_<schema>` / `_project<Schema>`).
 
 ## Что @request не делает
 
