@@ -15,25 +15,25 @@ json Hls {
 
 json DataParameters {
     id str
-    error str
-    domain str
-    cdn str
-    counter str @omitempty
-    duration str
-    poster str
-    thumbnails str
-    dash Dash @omitempty
+    error str? @omitempty
+    domain str? @omitempty
+    cdn str? @omitempty
+    counter str? @omitempty
+    duration str? @omitempty
+    poster str? @omitempty
+    thumbnails str? @omitempty
+    dash Dash? @omitempty
     hls Hls
-    quality bool
-    qualityVideo int
-    vast bool
-    country str
-    city str
-    platform str
-    rating str
-    nshowbl bool
-    limitRate bool
-    aBlocklimitRate bool
+    quality bool? @omitempty
+    qualityVideo int? @omitempty
+    vast bool? @omitempty
+    country str? @omitempty
+    city str? @omitempty
+    platform str? @omitempty
+    rating str? @omitempty
+    nshowbl bool? @omitempty
+    limitRate bool? @omitempty
+    aBlocklimitRate bool? @omitempty
 }
 
 struct PageAniboom {
@@ -94,17 +94,11 @@ struct PageAniboom {
     data_parameters {
         @expr-data
         unescape
-        // unescape json
-        // repl {
-        //     "\\" ""
-        //     "&quot;}" "}"
-        //     "&quot;{" "{"
-        //     "&quot;" "\""
-        // }
-        // repl {
-        //     "}\"" "}"
-        //     "\"{" "}"
-        // }
+        repl {
+            "\\" ""
+            "\"{" "{"
+            "}\"" "}"
+        }
         jsonify DataParameters
     }
     // backport for old API impl realizations

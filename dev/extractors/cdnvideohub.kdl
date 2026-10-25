@@ -1,32 +1,32 @@
 
 json Preroll {
-    url: str
-    priority int
+    url str
+    priority int? @omitempty
 }
 
 json Vast {
-    preroll (array)str
-    prerolls (array)Preroll
-    pauseroll (array)str
-    pauserolls (array)Preroll // same structure
+    preroll? (array)str @omitempty
+    prerolls? (array)Preroll @omitempty
+    pauseroll? (array)str @omitempty
+    pauserolls? (array)Preroll @omitempty // same structure
 }
 
 json Item {
     cvhId str
-    name str
+    name str? @omitempty
     vkId str
-    voiceStudio str
-    voiceType str
-    season int
-    episode int
+    voiceStudio str? @omitempty
+    voiceType str? @omitempty
+    season int? @omitempty
+    episode int? @omitempty
 }
 
 json CdnVideoHubResponse {
-    titleName str
-    isSerial bool
+    titleName str? @omitempty
+    isSerial bool? @omitempty
     items (array)Item
-    trailers str? // unknown type
-    vast Vast
+    trailers str? @omitempty // unknown type
+    vast Vast? @omitempty
 }
 
 json CdnVideoHubError {

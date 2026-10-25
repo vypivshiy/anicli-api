@@ -27,7 +27,7 @@ json SearchResponse { state State; data (array)Item }
     std str
     preview str
 }
-json ResponseError { status str?; error str }
+json ResponseError { status str? @omitempty; error str }
 
 
 (rest)struct AnimeVostAPI {
@@ -59,8 +59,11 @@ json ResponseError { status str?; error str }
         -d "id={{id:int}}"
         """
 
-    // exclude status field
-    @error 404 ResponseError
+    // search empty result (HTTP 404 {"error": "Ничего не найдено"})
+    @error:not-found 404 ResponseError error="Ничего не найдено"
+
+    // generic 404 error
+    @error 404 ResponseError "error"
 
     // playlist specific error
     @error 200 ResponseError "error" 

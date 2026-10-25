@@ -39,13 +39,13 @@ json AksorAPIResponse {
     studio_name str
     is_subtitle bool
     language str
-    opening_start int
-    opening_length int
-    ending_start int
-    ending_length int
-    date int
+    opening_start int? @omitempty
+    opening_length int? @omitempty
+    ending_start int? @omitempty
+    ending_length int? @omitempty
+    date int? @omitempty
     qualities Qualities
-    next_ep_id str
+    next_ep_id str? @omitempty
 }
 
 json AksorAPIError {

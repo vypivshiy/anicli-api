@@ -22,7 +22,7 @@ define REQUEST-SOURCE="curl {{BASE-URL}}/player/videos/{{episode_id}}"
 
     @request REQUEST-ONGOING
 
-    url-path { attr href }
+    url-path { attr href; re-sub #"#.*$"# "" }
     title { css ".image__img"; attr alt }
     thumbnail { css ".image__img"; attr src }
 
@@ -72,7 +72,7 @@ Anime Page json structure
 */
 
 json AggregateRating {
-    @type str
+    type str from="@type"
     ratingCount int @omitempty
     bestRating int @omitempty
     ratingValue float @omitempty
@@ -80,26 +80,26 @@ json AggregateRating {
 }
 
 json Director {
-    @type str
+    type str from="@type"
     url str @omitempty
     name str
 }
 
 json Actor {
-    @type str
+    type str from="@type"
     url str @omitempty
     name str
 }
 
 json Creator {
-    @type str
+    type str from="@type"
     url str @omitempty
     name str
 }
 
 json Content {
-    @context str
-    @type str
+    context str from="@context"
+    type str from="@type"
     url str
     name str
     alternateName str @omitempty
@@ -157,7 +157,8 @@ struct PageAnime {
     }
     id {
         css "link[rel=\"canonical\"]"; attr href
-        re #"-(.?\d{2,})"#
+        rtrim "/"
+        re #"-(\d+)$"#
     }
     raw-json {
         css "script[type='application/ld+json']"; text

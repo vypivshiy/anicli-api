@@ -41,7 +41,7 @@ json AnimeStatus {
     value int
     title str
     alias str
-    class str
+    class_name str from="class"
 }
 
 json AnimeType {
@@ -64,7 +64,7 @@ json RemoteIds {
 
 json Top {
     category int
-    global int
+    global_rank int from="global"
 }
 
 json GenreShort {

@@ -10,7 +10,7 @@ json UrlParams {
     ref str
     ref_sign str
     advert_debug bool
-    min_age int
+    min_age int @omitempty
     first_url bool
 }
 

@@ -1,7 +1,7 @@
 @doc """
 Aniliberty REST API client (https://aniliberty.top/api/v1).
 
-API docs: https://aniliberty.top/api/docs/v1
+API docs: https://anilibria.top/api/docs/v1
 No authentication required.
 """
 
@@ -19,42 +19,60 @@ json ReleaseName {
     alternative str?
 }
 
-// Basic image: genre images, avatars (no src)
+// Basic image: genre images, avatars, background covers (no src)
 json Image {
-    preview str
-    thumbnail str
+    preview str?
+    thumbnail str?
 }
 
 json ImageOptimized {
-    preview str
-    thumbnail str
+    preview str?
+    thumbnail str?
     optimized Image
 }
 
 // Poster / episode preview (has src)
 json PosterImage {
-    src str
-    preview str
-    thumbnail str
+    src str?
+    preview str?
+    thumbnail str?
 }
 
 json Poster {
-    src str
-    preview str
-    thumbnail str
+    src str?
+    preview str?
+    thumbnail str?
     optimized PosterImage
 }
 
 json AgeRating {
-    value str
-    label str
-    description str
-    is_adult bool
+    value str?
+    label str?
+    description str?
+    is_adult bool?
 }
 
 json PublishDay {
     value int?
     description str?
+}
+
+json ExternalRating {
+    id int?
+    url str?
+    votes int?
+    rating float?
+}
+
+(dict)json RatingDistribution {
+    @key str
+    @value int
+}
+
+json ReleaseRating {
+    average float?
+    votes int?
+    distribution RatingDistribution? @omitempty
 }
 
 json EpisodeSkip {
@@ -77,14 +95,14 @@ json Episode {
     opening EpisodeSkip
     ending EpisodeSkip
     preview Poster
-    hls_480 str
-    hls_720 str
+    hls_480 str?
+    hls_720 str?
     hls_1080 str?
-    duration int
+    duration int?
     sort_order int
     release_id int
     name_english str?
-    updated_at str
+    updated_at str?
     rutube_id str?
     youtube_id str?
 }
@@ -113,46 +131,54 @@ json Meta {
 
 // ── Release variants ───────────────────────────────────────────
 
-define JSON-RELEASE-ITEM {
+define JSON-RELEASE-CORE {
     id int
     type TypedValue
     year int?
     name ReleaseName
     alias str
     season TypedValue
+    shikimori ExternalRating? @omitempty
+    mal ExternalRating? @omitempty
+    rating ReleaseRating? @omitempty
     poster Poster
     publish_day PublishDay
-    fresh_at str
-    created_at str
-    updated_at str
-    is_ongoing bool
+    fresh_at str?
+    created_at str?
+    updated_at str?
+    is_ongoing bool?
     age_rating AgeRating
-    description str
+    description str?
     notification str?
-    episodes_total int
+    episodes_total int?
     external_player str?
-    is_in_production bool
-    is_blocked_by_geo bool
-    is_blocked_by_copyrights bool
-    added_in_users_favorites int
-    average_duration_of_episode int
-    added_in_planned_collection int
-    added_in_watched_collection int
-    added_in_watching_collection int
-    added_in_postponed_collection int
-    added_in_abandoned_collection int
+    is_in_production bool?
+    is_blocked_by_geo bool?
+    is_blocked_by_copyrights bool?
+    is_comments_closed bool? @omitempty
+    comments_count int? @omitempty
+}
+
+define JSON-RELEASE-STATS {
+    added_in_users_favorites int?
+    average_duration_of_episode int?
+    added_in_planned_collection int?
+    added_in_watched_collection int?
+    added_in_watching_collection int?
+    added_in_postponed_collection int?
+    added_in_abandoned_collection int?
 }
 
 // Base release — top-level array response for /app/search/releases
-json ReleaseSearch array=#true {
-    JSON-RELEASE-ITEM
+(array)json ReleaseSearch {
+    JSON-RELEASE-CORE
+    JSON-RELEASE-STATS
 }
 
 // Catalog release item (base + genres)
-
-
 json CatalogRelease {
-    JSON-RELEASE-ITEM
+    JSON-RELEASE-CORE
+    JSON-RELEASE-STATS
     genres (array)Genre
 }
 
@@ -165,8 +191,8 @@ json CatalogReleasesResponse {
 // ── Release detail ─────────────────────────────────────────────
 
 json MemberRole {
-    value str
-    description str
+    value str?
+    description str?
 }
 
 json MemberUser {
@@ -178,24 +204,57 @@ json Member {
     id str
     role MemberRole
     nickname str
-    user MemberUser
+    user MemberUser?
 }
 
 json Sponsor {
     id str
-    title str
-    description str
-    url_title str
-    url str
+    title str?
+    description str?
+    url_title str?
+    url str?
 }
 
-// Full release: base + genres + members + episodes + sponsors
+json TorrentCodec {
+    value str?
+    label str?
+    description str?
+    label_color str?
+    label_is_visible bool?
+}
+
+json Torrent {
+    id int
+    hash str
+    size int?
+    type TypedValue
+    color TypedValue
+    codec TorrentCodec
+    label str?
+    quality TypedValue
+    magnet str?
+    filename str?
+    seeders int?
+    bitrate int?
+    leechers int?
+    sort_order int?
+    updated_at str?
+    is_hardsub bool?
+    description str?
+    created_at str?
+    completed_times int?
+}
+
+// Full release: base + genres + members + episodes + torrents + sponsors + background_covers
 json ReleaseDetail {
-    JSON-RELEASE-ITEM
+    JSON-RELEASE-CORE
+    JSON-RELEASE-STATS
     genres (array)Genre
     members (array)Member
     episodes (array)Episode
+    torrents (array)Torrent @omitempty
     sponsors (array)Sponsor
+    background_covers (array)Image @omitempty
 }
 
 
@@ -203,7 +262,8 @@ json ReleaseDetail {
 
 // Nested release inside episode detail (base + episodes, no genres)
 json EpisodeRelease {
-    JSON-RELEASE-ITEM
+    JSON-RELEASE-CORE
+    JSON-RELEASE-STATS
     episodes (array)Episode
 }
 
@@ -215,14 +275,14 @@ json EpisodeDetail {
     opening EpisodeSkip
     ending EpisodeSkip
     preview Poster
-    hls_480 str
-    hls_720 str
+    hls_480 str?
+    hls_720 str?
     hls_1080 str?
-    duration int
+    duration int?
     sort_order int
     release_id int
     name_english str?
-    updated_at str
+    updated_at str?
     rutube_id str?
     youtube_id str?
     release EpisodeRelease
@@ -250,8 +310,17 @@ json AppStatus {
     available_api_endpoints (array)str
 }
 
-// Error body: {"message": "..."}
+// Error bodies
 json ApiError { message str }
+
+(dict)json ValidationErrorsMap {
+    @key str
+    @value (array)str
+}
+
+json ValidationError {
+    errors ValidationErrorsMap
+}
 
 
 // ── REST struct ────────────────────────────────────────────────
@@ -303,7 +372,7 @@ json ApiError { message str }
     @request \
         name=get-release-episodes \
         doc="Get episodes for a release (sparse fieldset)." \
-        response=ReleaseEpisodes \ 
+        response=ReleaseEpisodes \
         """
         GET /api/v1/anime/releases/{{id:str}}?include=id,episodes HTTP/1.1
         Host: aniliberty.top
@@ -330,5 +399,6 @@ json ApiError { message str }
         Accept: application/json
         """
 
-    @error 404 ApiError
+    @error 404 ApiError message
+    @error 422 ValidationError errors
 }

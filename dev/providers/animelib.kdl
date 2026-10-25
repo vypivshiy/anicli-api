@@ -1,0 +1,395 @@
+@doc """
+Animelib.org REST API client (cdnlibs.org backend).
+Base URL: https://api.cdnlibs.org/api
+Frontend URL: https://v4.animelib.org
+Auth: Bearer token optional. Required for animelib player video URLs;
+      kodik player works without auth.
+"""
+
+
+// ── Leaf JSON schemas ─────────────────────────────────────────────────────────
+
+json Cover {
+    filename str?
+    thumbnail str?
+    default_url str? from="default"
+    md str?
+}
+
+json Background { filename str?; url str?; }
+json AgeRestriction { id int?; label str?; }
+json AnimeType { id int?; label str?; }
+json AnimeStatus { id int?; label str?; }
+json Moderated { id int?; label str?; }
+
+json Rating {
+    average str?
+    average_formatted str? from="averageFormated"
+    votes int?
+    votes_formatted str? from="votesFormated"
+    user int? @omitempty
+}
+
+
+json Views {
+    total int?
+    short str?
+    formatted str? from="formated" @omitempty
+}
+
+
+json Genre {
+    id int
+    name str
+    adult bool?
+    alert bool?
+}
+
+json Tag {
+    id int
+    name str
+    adult bool?
+    alert bool?
+}
+
+json Subscription {
+    is_subscribed bool?
+    source_type str?
+    source_id int?
+    relation str?
+}
+
+json Avatar { filename str?; url str?; }
+json Premium { enabled bool? }
+json Time { value int?; formatted str? from="formated"; }
+json ItemsCount { uploaded int?; total int?; }
+json TranslationType { id int?; label str?; }
+json EpisodeStatus { id str?; label str?; abbr str? }
+
+
+json Stat {
+    value float?
+    formatted str? from="formated"
+    short str?
+    label str?
+    tag str?
+}
+
+json Quality {
+    href str
+    quality int
+    bitrate int?
+}
+
+json Pagination {
+    first str?
+    last str?
+    prev str?
+    next str?
+}
+
+json PaginationMeta {
+    current_page int?
+    from_val int? from="from"
+    path str?
+    per_page int?
+    to int?
+    seed str? @omitempty
+}
+
+json ErrorToast { type str?; message str? }
+
+json ErrorData {
+    toast ErrorToast? @omitempty
+}
+
+json ApiError {
+    error str? @omitempty
+    toast ErrorToast? @omitempty
+    data ErrorData? @omitempty
+}
+
+
+// ── Mid-level JSON schemas ────────────────────────────────────────────────────
+
+json Team {
+    id int
+    slug str
+    slug_url str
+    model str?
+    name str
+    cover Cover
+    donate_enabled str?
+}
+
+json TeamWithStats {
+    id int
+    slug str
+    slug_url str
+    model str?
+    name str
+    cover Cover
+    donate_enabled str? @omitempty
+    stats (array)Stat @omitempty
+}
+
+json Publisher {
+    id int
+    slug str
+    slug_url str
+    model str?
+    name str
+    rus_name str?
+    cover Cover
+    subscription Subscription? @omitempty
+}
+
+json Author {
+    id int
+    slug str
+    slug_url str
+    model str?
+    name str
+    rus_name str?
+    alt_name str?
+    cover Cover
+    subscription Subscription? @omitempty
+    confirmed str?
+    user_id int?
+}
+
+json User {
+    id int
+    username str
+    avatar Avatar
+    last_online_at str?
+    premium Premium? @omitempty
+}
+
+json MetadataCountCharacters {
+    main int? from="Main"
+    supporting int? from="Supporting"
+}
+
+json MetadataCountReviews {
+    neutral int?
+    positive int?
+    negative int?
+    all int?
+}
+
+json MetadataCount {
+    branches int?
+    characters MetadataCountCharacters? @omitempty
+    reviews MetadataCountReviews? @omitempty
+    relations int?
+    people int?
+    covers int?
+}
+
+json MetadataCommentsDisabled {
+    media bool?
+    content bool?
+}
+
+json Metadata {
+    close_comments int?
+    comments_disabled MetadataCommentsDisabled? @omitempty
+    count MetadataCount? @omitempty
+}
+
+json Video {
+    id int
+    quality (array)Quality
+}
+
+json Player {
+    id int
+    episode_id int
+    player str
+    translation_type TranslationType
+    team TeamWithStats
+    created_at str?
+    views int?
+    src str? @omitempty
+    // included if player == "animelib" else excluded field
+    video Video? @omitempty
+}
+
+
+// ── Top-level item JSON schemas ───────────────────────────────────────────────
+
+json AnimeListItem {
+    id int
+    name str
+    rus_name str?
+    eng_name str?
+    model str?
+    slug str
+    slug_url str
+    cover Cover
+    age_restriction AgeRestriction from="ageRestriction"
+    site int?
+    anime_type AnimeType from="type"
+    release_date str? from="releaseDate" @omitempty
+    rating Rating? @omitempty
+    content_marking (array)str @omitempty
+    status AnimeStatus
+    release_date_string str? from="releaseDateString" @omitempty
+    shiki_rate float? @omitempty
+}
+
+json AnimeDetail {
+    id int
+    name str
+    rus_name str?
+    eng_name str?
+    model str?
+    slug str
+    slug_url str
+    cover Cover
+    age_restriction AgeRestriction from="ageRestriction"
+    site int?
+    anime_type AnimeType from="type"
+    release_date str? from="releaseDate" @omitempty
+    rating Rating? @omitempty
+    content_marking (array)str @omitempty
+    status AnimeStatus
+    release_date_string str? from="releaseDateString" @omitempty
+    other_names (array)str from="otherNames" @omitempty
+    background Background? @omitempty
+    // TipTap / ProseMirror AST:
+    // {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "..."}]}]}
+    summary str? from="summary.content.0.content.0.text" @omitempty
+    close_view int? @omitempty
+    views Views? @omitempty
+    is_licensed bool? @omitempty
+    moderated Moderated? @omitempty
+    teams (array)Team @omitempty
+    genres (array)Genre @omitempty
+    tags (array)Tag @omitempty
+    publisher (array)Publisher @omitempty
+    franchise (array)str @omitempty
+    authors (array)Author @omitempty
+    user User? @omitempty
+    metadata Metadata? @omitempty
+    time Time? @omitempty
+    items_count ItemsCount? @omitempty
+    episodes_schedule (array)str @omitempty
+    shikimori_href str? @omitempty
+    shiki_rate float? @omitempty
+}
+
+json EpisodeListItem {
+    id int
+    model str?
+    name str?
+    number str
+    number_secondary str?
+    season str?
+    status EpisodeStatus? @omitempty
+    anime_id int
+    created_at str?
+    item_number int? @omitempty
+    type str?
+}
+
+json EpisodeDetail {
+    id int
+    model str?
+    name str?
+    number str
+    number_secondary str?
+    season str?
+    status EpisodeStatus? @omitempty
+    anime_id int
+    created_at str?
+    item_number int? @omitempty
+    type str?
+    players (array)Player
+}
+
+// ── Response envelope JSON schemas ────────────────────────────────────────────
+
+json AnimeListResponse {
+    data (array)AnimeListItem
+    links Pagination
+    meta PaginationMeta
+}
+
+json CountryMeta { country str? }
+
+
+json AnimeDetailResponse {
+    data AnimeDetail
+    meta CountryMeta? @omitempty
+}
+
+json EpisodeListResponse { data (array)EpisodeListItem }
+json EpisodeDetailResponse { data EpisodeDetail }
+
+
+// ── REST struct ───────────────────────────────────────────────────────────────
+
+(rest)struct AnimelibOrgApi {
+    @doc """
+    Animelib.org API client (cdnlibs.org backend).
+
+    Generated methods (Python, --http-client httpx):
+        list_anime(client, *, fields=None, site_id=None, q=None, status=None, sort_by=None, page=None)
+        get_anime(client, *, slug_url, fields=None)
+        list_episodes(client, *, anime_id=None)
+        get_episode(client, *, id)
+    """
+
+    @request \
+        name=list-anime \
+        doc="Search or list anime with optional filters, ongoings, and pagination." \
+        response=AnimeListResponse \
+        """
+        GET /api/anime?fields={{fields:str[]?|bracket}}&site_id={{site_id:int[]?|bracket}}&q={{q:str?}}&status={{status:int[]?|bracket}}&sort_by={{sort_by:str?}}&page={{page:int?}} HTTP/1.1
+        Host: api.cdnlibs.org
+        Accept: application/json
+        Referer: https://v4.animelib.org/
+        Site-Id: 5
+        """
+
+    @request \
+        name=get-anime \
+        doc="Get anime details by slug_url (e.g. '316--serial-experiments-lain-anime')." \
+        response=AnimeDetailResponse \
+        """
+        GET /api/anime/{{slug_url}}?fields={{fields:str[]?|bracket}} HTTP/1.1
+        Host: api.cdnlibs.org
+        Accept: application/json
+        Referer: https://v4.animelib.org/
+        Site-Id: 5
+        """
+
+    @request \
+        name=list-episodes \
+        doc="List episodes for an anime by slug_url." \
+        response=EpisodeListResponse \
+        """
+        GET /api/episodes?anime_id={{anime_id:str?}} HTTP/1.1
+        Host: api.cdnlibs.org
+        Accept: application/json
+        Referer: https://v4.animelib.org/
+        Site-Id: 5
+        """
+
+    @request \
+        name=get-episode \
+        doc="Get episode details with player and dubbing info by episode ID." \
+        response=EpisodeDetailResponse \
+        """
+        GET /api/episodes/{{id:int}} HTTP/1.1
+        Host: api.cdnlibs.org
+        Accept: application/json
+        Referer: https://v4.animelib.org/
+        Site-Id: 5
+        """
+
+    @error 404 ApiError
+    @error 400 ApiError
+}
