@@ -1,6 +1,6 @@
 # Stateless Providers and Immutable Generic DTOs
 
-In `anicli_api` (v1), domain entities (`BaseSearch`, `BaseOngoing`, `BaseAnime`, `BaseEpisode`, `BaseSource`) used the Active Record pattern: each entity inherited from `HttpMixin`, held references to `httpx.Client` and `httpx.AsyncClient`, and exposed transition methods (`get_anime()`, `get_episodes()`, `get_sources()`, `get_videos()`). In `anicli_api2`, we replace Active Record entities with stateless `BaseProvider` / `VideoExtractor` services and immutable `@dataclass(frozen=True, slots=True)` DTOs (`SearchItem`, `OngoingItem`, `Anime`, `Episode`, `Source`, `Video`) parameterized by `Generic[TExtra]`.
+In `anicli_api` (v1), domain entities (`BaseSearch`, `BaseOngoing`, `BaseAnime`, `BaseEpisode`, `BaseSource`) used the Active Record pattern: each entity inherited from `HttpMixin`, held references to `httpx.Client` and `httpx.AsyncClient`, and exposed transition methods (`get_anime()`, `get_episodes()`, `get_sources()`, `get_videos()`). In `anicli_api` (v2), we replace Active Record entities with stateless `BaseProvider` / `VideoExtractor` services and immutable `@dataclass(frozen=True, slots=True)` DTOs (`SearchItem`, `OngoingItem`, `Anime`, `Episode`, `Source`, `Video`) parameterized by `Generic[TExtra]`.
 
 ## Why
 

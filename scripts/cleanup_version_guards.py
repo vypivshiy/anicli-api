@@ -18,8 +18,8 @@ EMPTY_GUARD_RE = re.compile(r"\nif sys\.version_info >= \(3, \d+\):\n\s+pass\nel
 IMPORT_SYS_RE = re.compile(r"^import sys\n", re.MULTILINE)
 
 DIRS = [
-    Path("anicli_api/player/parsers"),
-    Path("anicli_api/source/parsers"),
+    Path("anicli_api/extractors/_parsers"),
+    Path("anicli_api/providers/_parsers"),
 ]
 
 

@@ -1,6 +1,6 @@
 # Transport-Level Retries and Stateless Protection Bypass
 
-`anicli_api2.http` disables native `httpx2` connection retries (`retries=0`) in favor of a custom `RetryTransport` configured by `RetryPolicy`, and exposes stateless helpers (`anubis_headers`, `have_ddos_protect`) instead of mutating client-level headers or cookies inside extractors.
+`anicli_api.http` disables native `httpx2` connection retries (`retries=0`) in favor of a custom `RetryTransport` configured by `RetryPolicy`, and exposes stateless helpers (`anubis_headers`, `have_ddos_protect`) instead of mutating client-level headers or cookies inside extractors.
 
 ## Why
 

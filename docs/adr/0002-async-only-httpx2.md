@@ -1,6 +1,6 @@
 # Async-Only API on httpx2
 
-`anicli_api` (v1) maintained dual synchronous and asynchronous interfaces (`search` / `a_search`, `ongoing` / `a_ongoing`, `get_anime` / `a_get_anime`, etc.) and constructed both `httpx.Client` and `httpx.AsyncClient` on every extractor instance. `anicli_api2` is strictly asynchronous and built exclusively on `httpx2.AsyncClient`.
+`anicli_api` (v1) maintained dual synchronous and asynchronous interfaces (`search` / `a_search`, `ongoing` / `a_ongoing`, `get_anime` / `a_get_anime`, etc.) and constructed both `httpx.Client` and `httpx.AsyncClient` on every extractor instance. `anicli_api` (v2) is strictly asynchronous and built exclusively on `httpx2.AsyncClient`.
 
 ## Why
 
