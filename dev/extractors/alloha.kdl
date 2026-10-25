@@ -1,0 +1,50 @@
+@doc """
+HTML parser for Alloha video player embed page (alloha.yani.tv, yani.allarknow.online).
+
+Extracts the `viewporti` challenge token, partner session `token`, and `fileList` metadata
+required to compute the `Borth` authentication header and request HLS streams from
+`POST /bnsi/movies/<active.id>` (or `/bnsi/trailers/<active.id>`).
+"""
+
+json ActiveFile {
+    id int
+    id_file str? @omitempty
+    seasons int? @omitempty
+    episode int? @omitempty
+    translation str? @omitempty
+    id_translation int? @omitempty
+    quality str? @omitempty
+    id_quality int? @omitempty
+    uhd int? @omitempty
+}
+
+json FileList {
+    type str
+    active ActiveFile
+}
+
+struct PageAlloha {
+    @doc """
+    Extract initial player state from Alloha iframe HTML.
+
+    Required header for fetching HTML:
+        - Referer: https://ru.yummy-ani.me/
+
+    EXAMPLE:
+        GET https://alloha.yani.tv/?token_movie=ac5411085dc087390246a67ff703ff&translation=10&season=3&episode=2&token=8b5512267a2a52e9de06d67d342e0c&hidden=translation,season,episode
+    """
+
+    viewporti {
+        css "meta[name=viewporti]"
+        attr "content"
+    }
+    token {
+        raw
+        re #"token:\s*['\"]([^'\"]+)['\"]"#
+    }
+    file_list {
+        raw
+        re #"const\s+fileList\s*=\s*JSON\.parse\('(\{.+?\})'\);"#
+        jsonify FileList
+    }
+}
