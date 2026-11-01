@@ -209,8 +209,8 @@ async def test_search_and_ongoing_normalize_urls_and_thumbnails() -> None:
             json={"releases": [SAMPLE_RELEASE_1, SAMPLE_RELEASE_NO_RUSSIAN], "count": 2},
         )
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with DreamersCast(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = DreamersCast(client=client)
         search_res = await provider.search("Re:Zero")
         ongoing_res = await provider.ongoing()
 
@@ -239,8 +239,10 @@ async def test_search_and_ongoing_normalize_urls_and_thumbnails() -> None:
 
 
 async def test_search_and_ongoing_raise_on_api_error() -> None:
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(500, text="Server Error")))
-    async with DreamersCast(client=client) as provider:
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda req: httpx2.Response(500, text="Server Error"))
+    ) as client:
+        provider = DreamersCast(client=client)
         with pytest.raises(APIProviderError):
             await provider.search("test")
         with pytest.raises(APIProviderError):
@@ -255,8 +257,8 @@ async def test_full_pipeline_from_catalog_item_and_direct_url() -> None:
             return httpx2.Response(200, text=SAMPLE_PACKED_JS)
         return httpx2.Response(404)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with DreamersCast(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = DreamersCast(client=client)
         # 1. get_anime via direct URL
         direct_url = "https://dreamerscast.com/home/release/554-re-zero-kara-hajimeru-isekai-seikatsu-4"
         anime_from_url = await provider.get_anime(direct_url)
@@ -359,8 +361,8 @@ async def test_get_videos_expands_hls_and_dash_master_manifests() -> None:
         },
     )
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with DreamersCast(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = DreamersCast(client=client)
         videos = await provider.get_videos(source)
 
     assert len(videos) == 4
@@ -391,8 +393,8 @@ async def test_error_handling_in_get_anime_episodes_and_videos() -> None:
             return httpx2.Response(200, text="not a packed script")
         return httpx2.Response(500)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with DreamersCast(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = DreamersCast(client=client)
         with pytest.raises(APIProviderError, match="not supported"):
             await provider.get_anime("https://other.site.test/anime/1")
 

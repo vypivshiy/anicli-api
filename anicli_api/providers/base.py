@@ -6,6 +6,7 @@ from abc import abstractmethod
 import re
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
+import warnings
 from typing_extensions import TypeVar
 
 from httpx2 import AsyncClient
@@ -211,6 +212,14 @@ class BaseProvider:
         raise APIExtractorError(f"No suitable video extractor found for URL: {url}")
 
     async def __aenter__(self):
+        if not self._owns_client:
+            warnings.warn(
+                f"{self.__class__.__name__} was initialized with an external AsyncClient; "
+                "using 'async with' on the provider will not close the client on exit. "
+                "Manage the client lifecycle with 'async with client:' instead.",
+                UserWarning,
+                stacklevel=2,
+            )
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:

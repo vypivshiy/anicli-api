@@ -171,8 +171,8 @@ async def test_animego_search_and_deduplicated_ongoing() -> None:
             return httpx2.Response(200, text=ONGOING_HTML)
         return httpx2.Response(404)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with AnimeGo(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = AnimeGo(client=client)
         search_items = await provider.search("Эксперименты")
         ongoing_items = await provider.ongoing()
 
@@ -230,8 +230,8 @@ async def test_animego_get_anime_normal_direct_url_and_403_404_fallback(
             return httpx2.Response(blocked_status, text="Blocked in your region")
         return httpx2.Response(500)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with AnimeGo(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = AnimeGo(client=client)
         # 1. Normal SSR page from SearchItem
         card = SearchItem(
             id="eksperimenty-leyn-1114",
@@ -294,10 +294,10 @@ async def test_animego_get_anime_extracts_trailing_id_when_slug_contains_numbers
         "https://animego.me/anime/eksperimenty-leyn-1114",
         canonical_url,
     )
-    client = httpx2.AsyncClient(
+    async with httpx2.AsyncClient(
         transport=httpx2.MockTransport(lambda _req: httpx2.Response(200, text=html_doc))
-    )
-    async with AnimeGo(client=client) as provider:
+    ) as client:
+        provider = AnimeGo(client=client)
         anime = await provider.get_anime(canonical_url)
     assert anime.id == expected_id
 
@@ -369,11 +369,11 @@ async def test_animego_series_and_film_pipeline_with_get_videos() -> None:
             return httpx2.Response(200, json=cvh_video_json)
         return httpx2.Response(404)
 
-    client = httpx2.AsyncClient(
+    async with httpx2.AsyncClient(
         headers={"User-Agent": "AnimeGoTestUA/1.0"},
         transport=httpx2.MockTransport(handler),
-    )
-    async with AnimeGo(client=client) as provider:
+    ) as client:
+        provider = AnimeGo(client=client)
         # --- Series pipeline ---
         series_anime = Anime(
             id="1114",
@@ -470,8 +470,8 @@ async def test_animego_error_handling() -> None:
             return httpx2.Response(404, text="Not Found")
         return httpx2.Response(500, text="Internal Server Error")
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with AnimeGo(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = AnimeGo(client=client)
         with pytest.raises(APIProviderError):
             await provider.search("lain")
 
@@ -500,3 +500,11 @@ async def test_animego_error_handling() -> None:
 
         with pytest.raises(APIExtractorError):
             await provider.get_videos("https://unsupported-player.example.test/embed/1")
+
+
+async def test_provider_async_with_warns_when_external_client_passed() -> None:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _req: httpx2.Response(200))) as client:
+        with pytest.warns(UserWarning, match="initialized with an external AsyncClient"):
+            async with AnimeGo(client=client) as provider:
+                assert provider.client is client
+        assert not client.is_closed

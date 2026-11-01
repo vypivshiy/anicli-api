@@ -114,8 +114,8 @@ async def test_sameband_search_and_ongoing() -> None:
             return httpx2.Response(200, text=ONGOING_HTML)
         return httpx2.Response(404)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with SameBand(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = SameBand(client=client)
         search_items = await provider.search("Кагуя")
         ongoing_items = await provider.ongoing()
 
@@ -158,8 +158,8 @@ async def test_sameband_full_pipeline() -> None:
             return httpx2.Response(200, json=PLAYLIST_JSON)
         return httpx2.Response(404)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with SameBand(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = SameBand(client=client)
         anime = await provider.get_anime("https://sameband.studio/anime/20-kaguya-3.html")
         assert anime == Anime(
             id="20-kaguya-3",
@@ -252,6 +252,7 @@ async def test_sameband_error_handling() -> None:
             return httpx2.Response(200, text=PLAYER_IFRAME_HTML)
         return httpx2.Response(404, text="Not Found")
 
-    async with SameBand(client=httpx2.AsyncClient(transport=httpx2.MockTransport(playlist_404_handler))) as p2:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(playlist_404_handler)) as client2:
+        p2 = SameBand(client=client2)
         with pytest.raises(APIProviderError):
             await p2.get_episodes(anime_broken)

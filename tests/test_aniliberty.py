@@ -155,8 +155,8 @@ async def test_search_and_ongoing_build_canonical_urls_and_unwrap() -> None:
         seen.append(request)
         return httpx2.Response(200, json=_make_catalog_response([release]))
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = Aniliberty(client=client)
         search_results = await provider.search("Ао Аси")
         ongoing_results = await provider.ongoing()
 
@@ -187,8 +187,8 @@ async def test_search_and_ongoing_raise_api_provider_error_on_failure() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(404, json={"message": "Not found"})
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = Aniliberty(client=client)
         with pytest.raises(APIProviderError, match="HTTP 404"):
             await provider.search("missing")
         with pytest.raises(APIProviderError, match="HTTP 404"):
@@ -211,8 +211,8 @@ async def test_get_anime_from_catalog_item_makes_zero_http_requests() -> None:
         extra={"json": release},
     )
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = Aniliberty(client=client)
         anime = await provider.get_anime(search_item)
 
     assert seen == []
@@ -236,8 +236,8 @@ async def test_get_anime_from_direct_url_fetches_release_and_caches_episodes() -
         seen.append(request)
         return httpx2.Response(200, json=detail)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = Aniliberty(client=client)
         anime = await provider.get_anime("https://aniliberty.top/anime/releases/release/aoashi-season-2")
         episodes = await provider.get_episodes(anime)
 
@@ -257,8 +257,8 @@ async def test_get_anime_from_direct_url_fetches_release_and_caches_episodes() -
 
 
 async def test_get_anime_rejects_unsupported_url() -> None:
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(200)))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(200))) as client:
+        provider = Aniliberty(client=client)
         with pytest.raises(APIProviderError, match="not supported by provider Aniliberty"):
             await provider.get_anime("https://animego.me/anime/some-slug")
 
@@ -279,8 +279,8 @@ async def test_get_episodes_fetches_release_when_not_cached_in_extra() -> None:
         extra={"json": _make_catalog_release()},
     )
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = Aniliberty(client=client)
         episodes = await provider.get_episodes(anime)
 
     assert len(seen) == 1
@@ -308,8 +308,8 @@ async def test_get_sources_and_get_videos_with_all_resolutions_and_optional_1080
         hls_1080=None,
     )
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(200)))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(200))) as client:
+        provider = Aniliberty(client=client)
         ep_full: Episode[Any] = Episode(id="ep-full", title="Full HD", ordinal=1, extra={"json": ep_full_raw})
         sources_full = await provider.get_sources(ep_full)
         assert len(sources_full) == 1
@@ -335,8 +335,8 @@ async def test_get_sources_and_get_videos_with_all_resolutions_and_optional_1080
 
 
 async def test_get_videos_raises_extractor_error_when_streams_missing_or_invalid_source() -> None:
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(200)))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda req: httpx2.Response(200))) as client:
+        provider = Aniliberty(client=client)
         empty_source: Source[Any] = Source(
             title="Aniliberty",
             url=None,
@@ -407,8 +407,8 @@ async def test_ongoing_and_release_detail_accept_nullable_swagger_v1_fields() ->
             return httpx2.Response(200, json=_make_catalog_response([release]))
         return httpx2.Response(200, json=detail)
 
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    async with Aniliberty(client=client) as provider:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        provider = Aniliberty(client=client)
         ongoing_items = await provider.ongoing()
         assert len(ongoing_items) == 1
         assert ongoing_items[0].extra["json"]["episodes_total"] is None
