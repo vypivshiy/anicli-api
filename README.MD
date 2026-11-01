@@ -1,223 +1,241 @@
 # anicli-api
 
-Программный интерфейс набора парсеров аниме с различных источников.
+>[!note]
+> Переход с версии `0.x` на `1.x` описан в [MIGRATION.md](MIGRATION.md). ~~Сожалею что вы страдали от того интерфейса~~
 
-Присутствует поддержка sync и async методов с помощью `httpx` библиотеки.
+Программный интерфейс набора парсеров аниме из русскоязычных источников и сторонних видеоплееров.
 
-Парсеры работают на REST-API (если у источника есть доступ) или если такой интерфейс
-отсутствует, то с помощью lxml и regex библиотек.
+Работает асинхронно на базе `httpx2`. Парсеры обращаются к REST API источников либо извлекают данные из HTML-страниц с помощью `lxml`, `cssselect` и сгенерированных `sscgen`-парсеров.
 
-## install
+## Install
 
 `pip install anicli-api`
 
 ## Overview
 
-Структура проекта
+Структура проекта:
 
-- source - наборы модулей для извлечения информации об аниме тайтлов из источников
-- player - наборы модулей для извлечения прямой ссылки на видео
+- `providers` — модули для поиска, получения онгоингов, метаданных аниме, эпизодов и источников из аниме-каталогов.
+- `extractors` — модули для извлечения прямых ссылок на видеопотоки из сторонних плееров.
 
 ```
 anicli_api
-├── base.py - базовый класс модуля-парсера
-├── _http.py - предварительно сконфигурированные классы httpx.Client и httpx.AsyncClient
-├── _logger.py - логгер
-├── player - модули получения ссылок на видео
-│     ├── parsers/... автоматически сгенерированные парсеры html страниц
-│     ├── apis/... автоматически сгенерированные LLM rest-api клиенты
-│     ├── ...  ready-made модули
-│     ...
-├── source - модули парсеров с источников
-│     ├── parsers/... автоматически сгенерированные парсеры html страниц
-│     ├── apis/... автоматически сгенерированные LLM rest-api клиенты
-│     ├─ ... ready-made парсеры
-│     ...
-└── tools - прочие модули
-dev/ - служебные модули со swagger документациями API и конфигурацией html парсеров
+├── models.py - модели данных (SearchItem, OngoingItem, Anime, Episode, Source, Video)
+├── exceptions.py - классы исключений
+├── cli.py - интерактивный CLI для ручного тестирования
+├── http/ - преднастроенный httpx2.AsyncClient, ретраи и обход антибот-защит
+├── providers/ - модули аниме-каталогов (BaseProvider)
+│     ├── _parsers/... автоматически сгенерированные парсеры (sscgen)
+│     └── ... реализации провайдеров
+├── extractors/ - модули извлечения ссылок на видео (VideoExtractor)
+│     ├── _parsers/... автоматически сгенерированные парсеры (sscgen)
+│     └── ... реализации видео-экстракторов
+└── tools/ - утилиты (плейлисты, m3u, парсинг манифестов, reverse proxy)
+dev/ - KDL-схемы парсеров (sscgen), Swagger-спецификации и вспомогательные скрипты
 ```
 
-Схематичный принцип работы модуля из директории `source`
-
-префикс `a_` обозначает асинхронный метод, возвращаемые объекты идентичны
+Схематичный принцип работы провайдера из `anicli_api.providers`:
 
 ```mermaid
 flowchart TD
-    E[Extractor] -->|"search('QUERY') | a_search('QUERY')"| S("List[Search]")
-    E -->|"ongoing() | a_ongoing()"| O("List[Ongoing]")
+    P[Provider] -->|"ongoing()"| O["list[OngoingItem]"]
+    P -->|"search('QUERY')"| S["list[SearchItem]"]
+    P -->|"get_anime(url)"| A[Anime]
 
-    O -->|"get_anime() | a_get_anime()"| A[Anime]
-    S -->|"get_anime() | a_get_anime()"| A
+    O -->|"get_anime(item)"| A
+    S -->|"get_anime(item)"| A
 
-    A -->|"get_episodes() | a_get_episodes()"|Ep["List[Episode]"]
-    Ep -->|"get_sources() | a_get_sources()"|So["List[Source]"]
-    So -->|"get_videos() | a_get_videos()"|V["List[Video]"]
-
+    A -->|"get_episodes(anime)"| Ep["list[Episode]"]
+    Ep -->|"get_sources(episode)"| So["list[Source]"]
+    So -->|"get_videos(source)"| V["list[Video]"]
 ```
 
-## quickstart
+>[!note] 
+> `ongoing()`: у большинства провайдеров метод парсит ленту недавних обновлений с главной страницы источника, поэтому в выдачу могут попадать не только текущие онгоинги, но и перезаливы или новые озвучки старых тайтлов.
 
-1. вызов из установленного модуля [PEP-0338](https://peps.python.org/pep-0338/):
+## Quickstart
 
+### Интерактивный CLI
+
+Для быстрой проверки провайдеров и видео-экстракторов встроен CLI-инструмент ([PEP-0338](https://peps.python.org/pep-0338/)):
+
+```bash
+# запуск интерактивного режима по имени провайдера
+python -m anicli_api animego
+
+# с выводом готовой команды для запуска mpv и через прокси
+python -m anicli_api animego --mpv --proxy socks5://127.0.0.1:1080
+
+# открытие страницы тайтла по прямой ссылке (для поддерживаемых провайдеров)
+python -m anicli_api "https://animego.me/anime/eksperimenty-leyn-1114" --mpv
+
+# прямое извлечение видео из ссылки на сторонний плеер
+python -m anicli_api "https://video.sibnet.ru/shell.php?videoid=432356" --mpv
 ```
-python -m anicli-api.tools.dummy_cli <extractor-name>
 
-# пример
-python -m anicli-api.tools.dummy_cli animego
+Справка по всем аргументам (`--header`, `--cookie`, `--insecure`) и списку доступных модулей:
+
+```bash
+python -m anicli_api --help
 ```
 
-2. вызов из склонированного проекта:
-
-```
-python anicli-api/tools/dummy_cli.py <extrator-name>
-# пример
-python anicli-api/tools/dummy_cli.py animego
-```
-
-3. Использование в python коде:
+### Пример использования API
 
 ```python
-from anicli_api.source.animego import Extractor
-from anicli_api.tools import cli
-
-if __name__ == '__main__':
-    cli(Extractor())
-```
-
-> `cli()` функция для простого ручного тестирования экстракторов, "имитирует" потенциальное настоящее приложение
-
-Пример своей реализации
-
-```python
-from anicli_api.source.animego import Extractor  # can usage any source
+import asyncio
+from anicli_api.providers import AnimeGo  # или любой другой провайдер
 
 
-def _print_to_rows(items):
+def _print_rows(items):
     print(*[f"{i}) {r}" for i, r in enumerate(items)], sep="\n")
 
 
+async def main():
+    async with AnimeGo() as provider:
+        while True:
+            results = await provider.search(input("search query > "))
+            if not results:
+                print("Not found, try again")
+                continue
+            _print_rows(results)
+
+            anime = await provider.get_anime(results[int(input("anime > "))])
+            print(anime)
+
+            episodes = await provider.get_episodes(anime)
+            _print_rows(episodes)
+            episode = episodes[int(input("episode > "))]
+
+            sources = await provider.get_sources(episode)
+            _print_rows(sources)
+            source = sources[int(input("source > "))]
+
+            videos = await provider.get_videos(source)
+            _print_rows(videos)
+            video = videos[int(input("video > "))]
+            print(video.format, video.quality, video.url, video.headers)
+
+
 if __name__ == "__main__":
-    ex = Extractor()
-    print("PRESS CTRL + C for exit app")
-    while True:
-        results = ex.search(input("search query > "))
-        if not results:
-            print("Not founded, try again")
-        continue
-    _print_to_rows(results)
-
-    anime = results[int(input("anime > "))].get_anime()
-    print(anime)
-
-    episodes = anime.get_episodes()
-    _print_to_rows(episodes)
-    episode = episodes[int(input("episode > "))]
-
-    sources = episode.get_sources()
-    _print_to_rows(sources)
-    source = sources[int(input("source > "))]
-
-    videos = source.get_videos()
-    _print_to_rows(videos)
-    video = videos[int(input("video > "))]
-    print(video.type, video.quality, video.url, video.headers)
-```
-
-С asyncio аналогично, но **все** методы получения объектов имеют префикс `a_`:
-
-```python
-import asyncio
-from anicli_api.source.animego import Extractor # или любой другой источник
-
-async def main():
-    ex = Extractor()
-    prompt = input("search query > ")
-    # a_ - async prefix.
-    # simular in Ongoing, Anime, Episode, Source, Video objects
-    results = await ex.a_search(prompt)
-    print(*[f"{i}) {r}" for i, r in enumerate(results)], sep="\n")
-
-if __name__ == '__main__':
     asyncio.run(main())
 ```
 
-## Player
+## Video Extractors
 
-Эти модули можно использовать как экстрактор прямых ссылок на видео
+Модули из `anicli_api.extractors` можно использовать отдельно от провайдеров для извлечения прямых ссылок на видеопотоки из встраиваемых плееров:
 
-> Эти модули минимально реализуют получение ссылок на видео с минимальными метаданными и заголовками для скачивания и
-> не стремятся стать заменой yt-dlp
+>[!tip] 
+> Эти модули минимально реализуют получение ссылок на видео с необходимыми метаданными и заголовками для воспроизведения/скачивания и не стремятся стать заменой `yt-dlp`.
 
 ```python
 import asyncio
+import httpx2
 
-from anicli_api.player.sibnet import SibNet
+from anicli_api.extractors import Sibnet
+
+URL = "https://video.sibnet.ru/shell.php?videoid=432356"
+
 
 async def main():
-    videos = await SibNet().a_parse(URL)
-    print(*videos)
+    # Можно передать стандартный httpx2.AsyncClient или преднастроенный anicli_api.http.new_client()
+    async with httpx2.AsyncClient() as client:
+        videos = await Sibnet(client).extract(URL)
+        print(*videos, sep="\n")
 
 
-if __name__ == '__main__':
-    URL = 'https://video.sibnet.ru/shell.php?videoid=432356'
-    print(*SibNet().parse(URL))
-    # asyncio support!
+if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-## source description
+## Providers
 
-- name - имя модуля
-- type - тип источника получения данных.
-  - **API** - rest-api (или graphql) запросы
-  - **SSR** (server side rendering) - парсинг HTML страницы
-- note - примечания
-- dubbers - тип озвучек.
-  - many - от различных авторов.
-  - subtitles - только субтитры.
-  - once - один вид (случайный)
-  - author - своя
+Классы провайдеров находятся в модуле `anicli_api.providers`.
 
-| name            | url                      | type | dubbers | note                                                                                         |
-| --------------- | ------------------------ | ---- | ------- | -------------------------------------------------------------------------------------------- |
-| animego         | https://animego.org      | SSR  | many    | источники kodik, animego, не работает на IP отличных от СНГ и стран прибалтики               |
-| anilibria       | https://aniliberty.top   | API  | author  | старое название, актуальное aniliberty                                                       |
-| animevost       | https://animevost.org    | API  | author  |                                                                                              |
-| sameband        | https://sameband.studio  | SSR  | author  |                                                                                              |
-| yummy_anime     | https://site.yummyani.me | API  | many    |                                                                                              |
-| anilib_me       | https://animelib.org     | API  | many    | **(???), при чрезмерной эксплуатации могут дать бан по ip (API запросы возвращают код 403)** |
-| hdrezka         | https://hdrezka-home.tv  | SSR  | once    |                                                                                              |
+>[!warning]
+> Часть источников и CDN видеоплееров может быть недоступна в РФ из-за блокировок РКН / фильтрации ТСПУ, тогда как другие (например, `AnimeGo`, `Kodik`, `Aniboom`), напротив, блокируют запросы с зарубежных VPN / прокси вне СНГ и стран Балтии. При проблемах с доступом подбирайте подходящую геолокацию.
 
-## players description
+- **Class** — имя класса в `anicli_api.providers`
+- **Type** — способ получения данных:
+  - **API** — REST API запросы
+  - **SSR** — парсинг HTML-страниц (Server-Side Rendering)
+- **Dubbers** — тип озвучек:
+  - **many** — множество студий озвучки и субтитров
+  - **author** — собственная (авторская) озвучка проекта
 
-- name - имя плеера
-- max quality - максимальное разрешение выдаваемое источником. Это может быть 0 (аудио, без видео), 144, 240, 360, 480, 720, 1080
-- note - примечания
+| Class | URL | Type | Dubbers | Note |
+| :--- | :--- | :--- | :--- | :--- |
+| `AnimeGo` | https://animego.me | SSR | many | плееры `Kodik`, `Aniboom`, `Sibnet`; не работает с IP вне СНГ и стран Балтии |
+| `Aniliberty` | https://aniliberty.top | API | author | бывший Anilibria; собственный плеер (HLS до 1080p) |
+| `AnimeLib` | https://v4.animelib.org | API | many | плеер `Kodik` и собственный CDN (до 4K, требует заголовок `Authorization: Bearer ...`); при частых запросах возможен бан по IP (HTTP 403) |
+| `AnimeOn` | https://animeon.cc | API | many | сторонние плееры (`Kodik`, `Alloha` и др.) |
+| `AnimeVost` | https://animevost.org | API | author | собственный плеер (MP4 до 720p) |
+| `DreamersCast` | https://dreamerscast.com | API + SSR | author | собственный плеер (HLS/DASH до 1080p) |
+| `HdRezka` | https://hdrezka-home.tv | SSR | many | собственный плеер (до 1080p) |
+| `SameBand` | https://sameband.studio | SSR | author | собственный плеер (HLS до 1080p) |
+| `YummyAnime` | https://site.yummyani.me | API | many | сторонние плееры (`Kodik`, `Aniboom`, `Sibnet`, `Alloha`, `Aksor`, `CdnVideoHub`) |
 
-| name                | max quality                                                     | note                                                                                                                                                                                                  |
-| ------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kodik               | 720 (на старых тайтлах как ранние One Peace, Evangelion) - 480) | **работает только на IP СНГ и стран прибалтики**                                                                                                                                                      |
-| aniboom             | 1080                                                            | **работает только на IP СНГ и стран прибалтики**. Иногда не возвращает mpd ссылку на видео                                                                                                            |
-| sibnet              | 480                                                             |                                                                                                                                                                                                       |
-| anilibria           | 720, иногда 1080                                                |                                                                                                                                                                                                       |
-| animevost           | 720                                                             |                                                                                                                                                                                                       |
-| sameband            | 1080                                                            |                                                                                                                                                                                                       |
-| anilib              | 1080, 2060 (4k)                                                 | требуется авторизация для доступа к оригинальному плееру, добавить заголовок `Authorization: Bearer ...`. Авторизация через ВК работает на старом домене                                              |
-| okcdn (cdnvideohub) | 1080, 2060 (4k?)                                                | [streamlink/streamlink/issues/6369](https://github.com/streamlink/streamlink/issues/6369#issuecomment-2565443159): IP адрес и user-agent плеера должны совпадать с user-agent и IP, откуда шёл запрос из объектов Extractor |
-| hdrezka             |            1080|      |
+## Video Extractors Description
 
-Настроенные `httpx.Client` / `httpx.AsyncClient`, переданные root extractor,
-сохраняют identity во всей цепочке объектов до player. Для общей HTTP-сессии
-нескольких extractors передайте им одни и те же client instances явно.
+Классы экстракторов сторонних видеоплееров находятся в `anicli_api.extractors` (собственные плееры провайдеров `Aniliberty`, `AnimeVost`, `DreamersCast`, `HdRezka`, `SameBand`, `AnimeLib` обрабатываются напрямую внутри `provider.get_videos(source)`).
+
+- **Class** — имя класса в `anicli_api.extractors`
+- **Max quality** — максимальное вертикальное разрешение (`quality`), например `360`, `480`, `720`, `1080`, `2048` (2K), `4096` (4K)
+
+| Class | Max quality | Note |
+| :--- | :--- | :--- |
+| `Kodik` | 720 (на старых тайтлах — 480) | **работает только с IP СНГ и стран Балтии** |
+| `Aniboom` | 1080 | **работает только с IP СНГ и стран Балтии**. Иногда не возвращает MPD-ссылку на видео |
+| `Sibnet` | 480 | для воспроизведения требуется заголовок `Referer` из `Video.headers` |
+| `Aksor` | 1080, 2048 (2K), 4096 (4K) | плеер `player.aksor.tv` |
+| `Alloha` | 1080 | требует передачи заголовков из `Video.headers` (`Origin`, `Referer`, `User-Agent`) |
+| `CdnVideoHub` | 1080, 2160 (4K) | (okcdn) [streamlink/streamlink#6369](https://github.com/streamlink/streamlink/issues/6369#issuecomment-2565443159): IP-адрес и `User-Agent` плеера должны совпадать с теми, с которых выполнялся запрос экстрактора |
+
+## HTTP Client
+
+Провайдеры принимают настройки сети напрямую (`proxy`, `headers`, `cookies`, `verify`) либо готовый экземпляр `httpx2.AsyncClient` (созданный через фабрику `anicli_api.http.new_client` или напрямую из `httpx2`).
+
+- При использовании `async with Provider(...) as provider:` внутренний HTTP-клиент закрывается автоматически при выходе из контекста.
+- Если в провайдер передан внешний `client=...`, жизненный цикл сессии остаётся за вызывающим кодом (это позволяет переиспользовать один клиент между несколькими провайдерами и видео-экстракторами).
+
+```python
+import httpx2
+from anicli_api.extractors import Kodik
+from anicli_api.http import HEADERS, RetryPolicy, RetryTransport, new_client
+from anicli_api.providers import AnimeGo, YummyAnime
+
+# 1. Настройка прокси и заголовков напрямую в провайдере (клиент закроется сам)
+async with AnimeGo(
+    proxy="socks5://127.0.0.1:1080",
+    headers={"User-Agent": "CustomAgent/1.0"},
+) as provider:
+    results = await provider.search("lain")
+
+# 2. Преднастроенный клиент через фабрику new_client (HTTP/2, браузерные HEADERS, RetryTransport)
+async with new_client(proxy="socks5://127.0.0.1:1080") as client:
+    animego = AnimeGo(client=client)
+    yummy = YummyAnime(client=client)
+    kodik = Kodik(client)
+
+# 3. Полностью кастомный httpx2.AsyncClient (при необходимости можно подключить RetryTransport)
+base_transport = httpx2.AsyncHTTPTransport(http2=True, proxy="http://127.0.0.1:8080")
+async with httpx2.AsyncClient(
+    transport=RetryTransport(base_transport, RetryPolicy(max_attempts=5)),
+    headers=HEADERS,
+    timeout=httpx2.Timeout(30.0),
+    follow_redirects=True,
+) as custom_client:
+    provider = AnimeGo(client=custom_client)
+    results = await provider.search("lain")
+```
 
 ## See also
 
-- [docs](docs.md) - lib usage
-- [dev](dev) - swagger документации и dsl конфиг парсеры с рецептами изготовления
-- [e2e tests](tests/e2e/README.md) - E2E тест для проверки базовой работоспособности модулей
+- [MIGRATION.md](MIGRATION.md) — руководство по миграции с версии `0.x` на `1.x`
+- [docs.md](docs.md) — подробная документация по моделям и утилитам (`tools`)
+- [dev](dev) — KDL-схемы парсеров (`sscgen`), Swagger-спецификации и скрипты для разработки
 
 ## Примечания
 
-- **Этот проект не включает инструменты кеширования и сохранения всех полученных данных, только готовые реализации парсеров и программные интерфейсы**
-- Проект разработан преимущественно на личное, некоммерческое использование с client-side стороны. Проект не несет ответственности за поломки, убытки и решение предоставляется "Как есть" в соответствии с [MIT](LIСENSE) лицензией.
+- **Этот проект не включает инструменты кеширования и сохранения всех полученных данных, только готовые реализации парсеров и программные интерфейсы.**
+- Проект разработан преимущественно на личное, некоммерческое использование с client-side стороны. Проект не несет ответственности за поломки, убытки, и решение предоставляется «Как есть» в соответствии с [MIT](LICENSE) лицензией.
 - Основная цель этого проекта — связать автоматизацию и эффективность извлечения того, что предоставляется пользователю в Интернете. Весь контент, доступный в рамках проекта, размещается на внешних неаффилированных источниках.
